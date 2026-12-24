@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Result Vault">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#F9E4AD" stop-opacity="0.45" />
+      <stop offset="55%" stop-color="#E8C476" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#050E0B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF2CC" />
+      <stop offset="50%" stop-color="#E8C476" />
+      <stop offset="100%" stop-color="#C99A47" />
+    </linearGradient>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F2920" />
+      <stop offset="100%" stop-color="#050E0B" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#E8C476" stroke-opacity="0.45" stroke-width="2" />
+  <circle cx="32" cy="30" r="24" fill="url(#glow)" />
+  <path d="M32 10 L35.8 25.2 L51 29 L35.8 32.8 L32 48 L28.2 32.8 L13 29 L28.2 25.2 Z" fill="url(#gold)" />
+  <circle cx="46.5" cy="17" r="3.4" fill="#DF5464" />
+  <circle cx="45.6" cy="16.1" r="1" fill="#FFF6DE" opacity="0.85" />
+  <circle cx="19" cy="44" r="2" fill="#34D399" opacity="0.9" />
+</svg>

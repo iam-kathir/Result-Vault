@@ -1,0 +1,781 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Shared Auth, Identity & Primitive Helpers ──────────────────────────
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isCitEmail() {
+      return isVerifiedUser() && request.auth.token.email.lower().matches('^[a-z0-9._%+-]+@cit\\.edu\\.in$');
+    }
+
+    function emailMatchesRegisterExact(registerNumberText) {
+      return isCitEmail()
+        && request.auth.token.email.lower() == (registerNumberText.lower() + '@cit.edu.in');
+    }
+
+    // Exact 59-student M.Sc Data Science - Batch 2025 allowlist (S.No 1-13, 15-60).
+    // Roll number 14 (2503717673821014) is intentionally excluded.
+    function isOfficialBatch2025Register(reg) {
+      return reg != '2503717673821014' && (
+        reg in [
+          '2503717673821001', '2503717673822002', '2503717673822003', '2503717673821004', '2503717673821005',
+          '2503717673821006', '2503717673822007', '2503717673821008', '2503717673822009', '2503717673822010',
+          '2503717673822011', '2503717673822012', '2503717673822013', '2503717673822015', '2503717673822016',
+          '2503717673822017', '2503717673821018', '2503717673821019', '2503717673822020', '2503717673821021',
+          '2503717673822022', '2503717673822023', '2503717673821024', '2503717673822025', '2503717673822026',
+          '2503717673822027', '2503717673822028', '2503717673821029', '2503717673821030', '2503717673821031'
+        ]
+        || reg in [
+          '2503717673821032', '2503717673822033', '2503717673821034', '2503717673821035', '2503717673821036',
+          '2503717673821037', '2503717673822038', '2503717673822039', '2503717673822040', '2503717673822041',
+          '2503717673821042', '2503717673822043', '2503717673821044', '2503717673821045', '2503717673822046',
+          '2503717673822047', '2503717673822048', '2503717673821049', '2503717673821050', '2503717673821051',
+          '2503717673822052', '2503717673822053', '2503717673821054', '2503717673822055', '2503717673822056',
+          '2503717673821057', '2503717673822058', '2503717673822059', '2503717673821060'
+        ]
+      );
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'kathiravanapm24@gmail.com';
+    }
+
+    function adminDocExists() {
+      return exists(/databases/$(database)/documents/admin_allowlist/$(request.auth.uid));
+    }
+
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admin_allowlist/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerifiedUser() && adminDocExists() && adminDoc().active == true);
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapAdmin() || (isVerifiedUser() && adminDocExists() && adminDoc().active == true && adminDoc().role == 'SUPER_ADMIN');
+    }
+
+    function canWriteAdminCorrection() {
+      return isSuperAdmin() || (isVerifiedUser() && adminDocExists() && adminDoc().active == true && adminDoc().role == 'RESULT_ADMIN');
+    }
+
+    // Enforce strict 1-to-1 Google UID <-> pre-imported roster record + exact @cit.edu.in email local-part match
+    function isStudentOwnerOfRoster(registerNumberText, uid) {
+      return isValidId(registerNumberText)
+        && emailMatchesRegisterExact(registerNumberText)
+        && exists(/databases/$(database)/documents/roster/$(registerNumberText))
+        && get(/databases/$(database)/documents/roster/$(registerNumberText)).data.active == true
+        && get(/databases/$(database)/documents/roster/$(registerNumberText)).data.identityStatus == 'ACTIVE'
+        && get(/databases/$(database)/documents/roster/$(registerNumberText)).data.googleSub == uid
+        && exists(/databases/$(database)/documents/roster_uid_locks/$(uid))
+        && get(/databases/$(database)/documents/roster_uid_locks/$(uid)).data.registerNumberText == registerNumberText;
+    }
+
+    // Default-closed launch gates & server deadline per security_spec.md
+    function isCollectionOpenAndBeforeDeadline() {
+      return exists(/databases/$(database)/documents/config/COLLECTION_OPEN)
+        && get(/databases/$(database)/documents/config/COLLECTION_OPEN).data.value == 'TRUE'
+        && exists(/databases/$(database)/documents/config/RETENTION_POLICY_APPROVED)
+        && get(/databases/$(database)/documents/config/RETENTION_POLICY_APPROVED).data.value == 'TRUE'
+        && exists(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION)
+        && get(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION).data.value is string
+        && get(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION).data.value.size() > 0
+        && !get(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION).data.value.matches('.*DRAFT.*')
+        && exists(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC)
+        && get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue is timestamp
+        && request.time <= get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue;
+    }
+
+    // Verify staged child documents attach only to the student's own PENDING parent submission
+    function hasPendingParentSubmission(submissionId, registerNumberText, uid) {
+      return exists(/databases/$(database)/documents/submission_history/$(submissionId))
+        && get(/databases/$(database)/documents/submission_history/$(submissionId)).data.studentUid == uid
+        && get(/databases/$(database)/documents/submission_history/$(submissionId)).data.registerNumberText == registerNumberText
+        && get(/databases/$(database)/documents/submission_history/$(submissionId)).data.submissionState == 'PENDING';
+    }
+
+    // Restrict student creates strictly to the single ACTIVE_SEMESTER set by Admin (defaults to 'III')
+    function isActiveSemesterForStudent(sem) {
+      return sem is string && (
+        (!exists(/databases/$(database)/documents/config/ACTIVE_SEMESTER) && sem == 'III')
+        || (exists(/databases/$(database)/documents/config/ACTIVE_SEMESTER)
+          && get(/databases/$(database)/documents/config/ACTIVE_SEMESTER).data.value == sem)
+      );
+    }
+
+    function isValidSubmissionType(t) {
+      return t in ['STUDENT_INITIAL', 'STUDENT_REVISION', 'ADMIN_CORRECTION'];
+    }
+
+    function isValidExtractionMethod(m) {
+      return m in ['PDF_TEXT', 'TESSERACT', 'MANUAL', 'CARRIED_FORWARD'];
+    }
+
+    function isValidWriteState(w) {
+      return w in ['STAGED', 'READY'];
+    }
+
+    // ── Entity Validation Blueprints (No existing()/diff() inside helpers) ──
+    function isValidConfig(data) {
+      return data.keys().hasAll(['key', 'value', 'updatedAtUtc', 'updatedBySub', 'description'])
+        && data.keys().hasOnly(['key', 'value', 'timestampValue', 'updatedAtUtc', 'updatedBySub', 'description'])
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 64 && data.key.matches('^[A-Z0-9_]+$')
+        && data.value is string && data.value.size() <= 500
+        && (!('timestampValue' in data) || data.timestampValue is timestamp)
+        && data.updatedAtUtc is timestamp
+        && data.updatedBySub is string && data.updatedBySub.size() <= 128
+        && data.description is string && data.description.size() <= 300;
+    }
+
+    function isValidRoster(data) {
+      return data.keys().hasAll([
+          'registerNumberText', 'officialName', 'collegeEmailLowercase', 'googleSub',
+          'active', 'identityStatus', 'registerFormatException', 'exceptionReason',
+          'updatedAtUtc', 'updatedBySub'
+        ])
+        && data.keys().hasOnly([
+          'registerNumberText', 'officialName', 'collegeEmailLowercase', 'googleSub',
+          'active', 'identityStatus', 'registerFormatException', 'exceptionReason',
+          'linkedAtUtc', 'updatedAtUtc', 'updatedBySub', 'isSyntheticSample'
+        ])
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.officialName is string && data.officialName.size() >= 1 && data.officialName.size() <= 120
+        && data.collegeEmailLowercase is string && data.collegeEmailLowercase.size() >= 3 && data.collegeEmailLowercase.size() <= 180
+        && data.googleSub is string && data.googleSub.size() <= 128
+        && data.active is bool
+        && data.identityStatus in ['UNLINKED', 'ACTIVE', 'SUSPENDED', 'EXCEPTION_REVIEW']
+        && data.registerFormatException is bool
+        && data.exceptionReason is string && data.exceptionReason.size() <= 300
+        && (!('linkedAtUtc' in data) || data.linkedAtUtc is timestamp)
+        && data.updatedAtUtc is timestamp
+        && data.updatedBySub is string && data.updatedBySub.size() <= 128
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidUidLock(data) {
+      return data.keys().hasAll(['googleSub', 'registerNumberText', 'emailLowercase', 'linkedAtUtc'])
+        && data.keys().hasOnly(['googleSub', 'registerNumberText', 'emailLowercase', 'linkedAtUtc'])
+        && data.googleSub is string && data.googleSub.size() >= 4 && data.googleSub.size() <= 128
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.emailLowercase is string && data.emailLowercase.size() >= 3 && data.emailLowercase.size() <= 180
+        && data.linkedAtUtc is timestamp;
+    }
+
+    function isValidSubjectMaster(data) {
+      return data.keys().hasAll([
+          'courseCode', 'officialCourseName', 'courseType', 'activeForCollection',
+          'officialCredits', 'allowedResultStatuses', 'allowedGrades',
+          'gradePointRequired', 'masterVersion', 'updatedAtUtc', 'updatedBySub'
+        ])
+        && data.keys().hasOnly([
+          'courseCode', 'officialCourseName', 'courseType', 'activeForCollection',
+          'officialCredits', 'allowedResultStatuses', 'allowedGrades',
+          'gradePointRequired', 'masterVersion', 'semester', 'updatedAtUtc', 'updatedBySub'
+        ])
+        && data.courseCode is string && data.courseCode.size() >= 2 && data.courseCode.size() <= 24 && data.courseCode.matches('^[A-Z0-9]+$')
+        && data.officialCourseName is string && data.officialCourseName.size() >= 2 && data.officialCourseName.size() <= 160
+        && data.courseType in ['REGULAR', 'HUMAN_VALUES', 'OPTIONAL']
+        && data.activeForCollection is bool
+        && data.officialCredits is string && data.officialCredits.size() <= 12
+        && data.allowedResultStatuses is list && data.allowedResultStatuses.size() > 0 && data.allowedResultStatuses.size() <= 8
+        && data.allowedResultStatuses[0] is string
+        && data.allowedResultStatuses.hasOnly(['GRADED', 'PRESENT', 'ATTENDED', 'NOT_ATTENDED', 'ABSENT', 'WITHDREW', 'OTHER_OFFICIAL_STATUS'])
+        && data.allowedGrades is list && data.allowedGrades.size() <= 10
+        && (data.allowedGrades.size() == 0 || data.allowedGrades[0] is string)
+        && data.allowedGrades.hasOnly(['S', 'A+', 'A', 'B+', 'B', 'C+', 'C', 'U'])
+        && data.gradePointRequired is bool
+        && data.masterVersion is string && data.masterVersion.size() <= 32
+        && (!('semester' in data) || data.semester in ['ALL', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'])
+        && data.updatedAtUtc is timestamp
+        && data.updatedBySub is string && data.updatedBySub.size() <= 128;
+    }
+
+    function isValidAdminAllowlist(data) {
+      return data.keys().hasAll(['googleSub', 'emailLowercase', 'role', 'active', 'permissionScope', 'addedAtUtc', 'addedBySub'])
+        && data.keys().hasOnly(['googleSub', 'emailLowercase', 'role', 'active', 'permissionScope', 'addedAtUtc', 'addedBySub'])
+        && data.googleSub is string && data.googleSub.size() <= 128
+        && data.emailLowercase is string && data.emailLowercase.size() >= 3 && data.emailLowercase.size() <= 180
+        && data.role in ['SUPER_ADMIN', 'RESULT_ADMIN', 'READ_ONLY_ADMIN']
+        && data.active is bool
+        && data.permissionScope is string && data.permissionScope.size() <= 300
+        && data.addedAtUtc is timestamp
+        && data.addedBySub is string && data.addedBySub.size() <= 128;
+    }
+
+    function isValidSubmissionHistory(data) {
+      return data.keys().hasAll([
+          'submissionId', 'registerNumberText', 'studentUid', 'verifiedEmail',
+          'revisionNo', 'submissionType', 'supersedesSubmissionId', 'submissionState',
+          'payloadSha256', 'createdAtUtc', 'schemaVersion', 'provisionalResultFlag'
+        ])
+        && data.keys().hasOnly([
+          'submissionId', 'registerNumberText', 'studentUid', 'verifiedEmail',
+          'revisionNo', 'submissionType', 'supersedesSubmissionId', 'submissionState',
+          'payloadSha256', 'createdAtUtc', 'committedAtUtc', 'schemaVersion',
+          'provisionalResultFlag', 'semester', 'isSyntheticSample'
+        ])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.verifiedEmail is string && data.verifiedEmail.size() <= 180
+        && data.revisionNo is int && data.revisionNo >= 1 && data.revisionNo <= 1000
+        && isValidSubmissionType(data.submissionType)
+        && data.supersedesSubmissionId is string && data.supersedesSubmissionId.size() <= 128
+        && data.submissionState in ['PENDING', 'COMMITTED', 'REJECTED', 'ABANDONED']
+        && data.payloadSha256 is string && data.payloadSha256.size() == 64 && data.payloadSha256.matches('^[a-f0-9]+$')
+        && data.createdAtUtc is timestamp
+        && (!('committedAtUtc' in data) || data.committedAtUtc is timestamp)
+        && data.schemaVersion is string && data.schemaVersion.size() <= 32
+        && data.provisionalResultFlag is bool
+        && (!('semester' in data) || data.semester in ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'])
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidRevisionSlot(data) {
+      return data.keys().hasAll(['submissionId', 'registerNumberText', 'studentUid', 'revisionNo', 'committedAtUtc'])
+        && data.keys().hasOnly(['submissionId', 'registerNumberText', 'studentUid', 'revisionNo', 'semester', 'committedAtUtc', 'isSyntheticSample'])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.revisionNo is int && data.revisionNo >= 1 && data.revisionNo <= 1000
+        && (!('semester' in data) || data.semester in ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'])
+        && data.committedAtUtc is timestamp
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidSubjectResult(data) {
+      return data.keys().hasAll([
+          'submissionId', 'registerNumberText', 'studentUid', 'courseCode',
+          'courseNameSnapshot', 'resultStatus', 'officialStatusCode', 'verifiedGrade',
+          'verifiedGradePoint', 'ocrGrade', 'ocrGradePoint', 'extractionMethod',
+          'reviewState', 'writeState'
+        ])
+        && data.keys().hasOnly([
+          'submissionId', 'registerNumberText', 'studentUid', 'courseCode',
+          'courseNameSnapshot', 'resultStatus', 'officialStatusCode', 'verifiedGrade',
+          'verifiedGradePoint', 'ocrGrade', 'ocrGradePoint', 'extractionMethod',
+          'reviewState', 'writeState', 'isSyntheticSample'
+        ])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.courseCode is string && data.courseCode.size() >= 2 && data.courseCode.size() <= 24 && data.courseCode.matches('^[A-Z0-9]+$')
+        && data.courseNameSnapshot is string && data.courseNameSnapshot.size() <= 160
+        && data.resultStatus in ['GRADED', 'PRESENT', 'ATTENDED', 'NOT_ATTENDED', 'ABSENT', 'WITHDREW', 'OTHER_OFFICIAL_STATUS']
+        && data.officialStatusCode is string && data.officialStatusCode.size() <= 24
+        && data.verifiedGrade is string && data.verifiedGrade.size() <= 8
+        && (data.verifiedGrade == '' || data.verifiedGrade in ['S', 'A+', 'A', 'B+', 'B', 'C+', 'C', 'U'])
+        && data.verifiedGradePoint is string && data.verifiedGradePoint.size() <= 16
+        && data.ocrGrade is string && data.ocrGrade.size() <= 24
+        && data.ocrGradePoint is string && data.ocrGradePoint.size() <= 24
+        && isValidExtractionMethod(data.extractionMethod)
+        && data.reviewState in ['CONFIRMED', 'CORRECTED', 'MANUAL_ENTRY', 'NOT_APPLICABLE']
+        && isValidWriteState(data.writeState)
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidSemesterSummary(data) {
+      return data.keys().hasAll([
+          'submissionId', 'registerNumberText', 'studentUid', 'semester',
+          'semesterIiiGpa', 'cgpaUpToSemesterIii', 'finalConfirmation', 'writeState'
+        ])
+        && data.keys().hasOnly([
+          'submissionId', 'registerNumberText', 'studentUid', 'semester',
+          'semesterIiiGpa', 'cgpaUpToSemesterIii', 'finalConfirmation', 'writeState', 'isSyntheticSample'
+        ])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.semester in ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
+        && data.semesterIiiGpa is string && data.semesterIiiGpa.size() >= 1 && data.semesterIiiGpa.size() <= 16
+        && data.cgpaUpToSemesterIii is string && data.cgpaUpToSemesterIii.size() >= 1 && data.cgpaUpToSemesterIii.size() <= 16
+        && data.finalConfirmation is bool
+        && isValidWriteState(data.writeState)
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidOcrAudit(data) {
+      return data.keys().hasAll([
+          'submissionId', 'registerNumberText', 'studentUid', 'fieldKey', 'courseCode',
+          'originalOcrValue', 'normalizedOcrValue', 'finalVerifiedValue', 'wasCorrected',
+          'confidence', 'extractionMethod', 'reviewState', 'writeState'
+        ])
+        && data.keys().hasOnly([
+          'submissionId', 'registerNumberText', 'studentUid', 'fieldKey', 'courseCode',
+          'originalOcrValue', 'normalizedOcrValue', 'finalVerifiedValue', 'wasCorrected',
+          'confidence', 'extractionMethod', 'reviewState', 'writeState', 'isSyntheticSample'
+        ])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.fieldKey is string && data.fieldKey.size() >= 1 && data.fieldKey.size() <= 64
+        && data.courseCode is string && data.courseCode.size() <= 24
+        && data.originalOcrValue is string && data.originalOcrValue.size() <= 200
+        && data.normalizedOcrValue is string && data.normalizedOcrValue.size() <= 200
+        && data.finalVerifiedValue is string && data.finalVerifiedValue.size() <= 200
+        && data.wasCorrected is bool
+        && data.confidence is string && data.confidence.size() <= 16
+        && isValidExtractionMethod(data.extractionMethod)
+        && data.reviewState in ['CONFIRMED', 'CORRECTED', 'MANUAL_ENTRY', 'LOW_CONFIDENCE']
+        && isValidWriteState(data.writeState)
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidUnmatchedCourse(data) {
+      return data.keys().hasAll([
+          'submissionId', 'registerNumberText', 'studentUid', 'rawCourseCode',
+          'normalizedCourseCode', 'rawCourseName', 'rawGrade', 'rawGradePoint',
+          'pageNumber', 'extractionMethod', 'confidence', 'disposition', 'writeState'
+        ])
+        && data.keys().hasOnly([
+          'submissionId', 'registerNumberText', 'studentUid', 'rawCourseCode',
+          'normalizedCourseCode', 'rawCourseName', 'rawGrade', 'rawGradePoint',
+          'pageNumber', 'extractionMethod', 'confidence', 'disposition', 'writeState', 'isSyntheticSample'
+        ])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.rawCourseCode is string && data.rawCourseCode.size() <= 64
+        && data.normalizedCourseCode is string && data.normalizedCourseCode.size() <= 64
+        && data.rawCourseName is string && data.rawCourseName.size() <= 200
+        && data.rawGrade is string && data.rawGrade.size() <= 24
+        && data.rawGradePoint is string && data.rawGradePoint.size() <= 24
+        && data.pageNumber is int && data.pageNumber >= 0 && data.pageNumber <= 50
+        && isValidExtractionMethod(data.extractionMethod)
+        && data.confidence is string && data.confidence.size() <= 16
+        && data.disposition in ['STUDENT_REVIEWED', 'ADMIN_REVIEW', 'UNRESOLVED']
+        && isValidWriteState(data.writeState)
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidConsentRecord(data) {
+      return data.keys().hasAll([
+          'submissionId', 'registerNumberText', 'studentUid', 'noticeVersion',
+          'accepted', 'acceptedAtUtc', 'writeState'
+        ])
+        && data.keys().hasOnly([
+          'submissionId', 'registerNumberText', 'studentUid', 'noticeVersion',
+          'accepted', 'acceptedAtUtc', 'writeState', 'isSyntheticSample'
+        ])
+        && isValidId(data.submissionId) && data.submissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.studentUid is string && data.studentUid.size() <= 128
+        && data.noticeVersion is string && data.noticeVersion.size() >= 1 && data.noticeVersion.size() <= 32
+        && data.accepted is bool
+        && data.acceptedAtUtc is timestamp
+        && isValidWriteState(data.writeState)
+        && (!('isSyntheticSample' in data) || data.isSyntheticSample is bool);
+    }
+
+    function isValidAdminCorrection(data) {
+      return data.keys().hasAll([
+          'correctionId', 'oldSubmissionId', 'newSubmissionId', 'registerNumberText',
+          'fieldKey', 'previousValue', 'correctedValue', 'reason',
+          'adminGoogleSub', 'adminEmail', 'createdAtUtc', 'writeState'
+        ])
+        && data.keys().hasOnly([
+          'correctionId', 'oldSubmissionId', 'newSubmissionId', 'registerNumberText',
+          'fieldKey', 'previousValue', 'correctedValue', 'reason',
+          'adminGoogleSub', 'adminEmail', 'createdAtUtc', 'writeState'
+        ])
+        && isValidId(data.correctionId) && data.correctionId.size() >= 8
+        && data.oldSubmissionId is string && data.oldSubmissionId.size() <= 128
+        && isValidId(data.newSubmissionId) && data.newSubmissionId.size() >= 8
+        && isValidId(data.registerNumberText) && data.registerNumberText.size() >= 4 && data.registerNumberText.size() <= 32
+        && data.fieldKey is string && data.fieldKey.size() >= 1 && data.fieldKey.size() <= 64
+        && data.previousValue is string && data.previousValue.size() <= 300
+        && data.correctedValue is string && data.correctedValue.size() <= 300
+        && data.reason is string && data.reason.size() >= 4 && data.reason.size() <= 500
+        && data.adminGoogleSub is string && data.adminGoogleSub.size() <= 128
+        && data.adminEmail is string && data.adminEmail.size() <= 180
+        && data.createdAtUtc is timestamp
+        && isValidWriteState(data.writeState);
+    }
+
+    function isValidWishSparks(data) {
+      return data.keys().hasAll(['count', 'updatedAtUtc'])
+        && data.keys().hasOnly(['count', 'updatedAtUtc'])
+        && data.count is int && data.count >= 1 && data.count <= 100000000
+        && data.updatedAtUtc is timestamp;
+    }
+
+    // ── Collection Rules ────────────────────────────────────────────────────
+
+    match /config/{configKey} {
+      allow get: if isVerifiedUser() && isValidId(configKey);
+      allow list: if isVerifiedUser();
+      allow create: if isVerifiedUser() && isValidId(configKey) && isValidConfig(incoming())
+        && incoming().key == configKey && incoming().updatedAtUtc == request.time
+        && incoming().updatedBySub == request.auth.uid && isSuperAdmin();
+      allow update: if isVerifiedUser() && isValidId(configKey) && isValidConfig(incoming())
+        && incoming().key == existing().key && incoming().updatedAtUtc == request.time
+        && incoming().updatedBySub == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['value', 'timestampValue', 'updatedAtUtc', 'updatedBySub', 'description'])
+        && isSuperAdmin();
+      allow delete: if isSuperAdmin() && isValidId(configKey);
+    }
+
+    match /subject_master/{courseCode} {
+      allow get: if isVerifiedUser() && isValidId(courseCode);
+      allow list: if isVerifiedUser();
+      allow create: if isVerifiedUser() && isValidId(courseCode) && isValidSubjectMaster(incoming())
+        && incoming().courseCode == courseCode && incoming().updatedAtUtc == request.time
+        && incoming().updatedBySub == request.auth.uid && isSuperAdmin();
+      allow update: if isVerifiedUser() && isValidId(courseCode) && isValidSubjectMaster(incoming())
+        && incoming().courseCode == existing().courseCode && incoming().updatedAtUtc == request.time
+        && incoming().updatedBySub == request.auth.uid && isSuperAdmin();
+      allow delete: if isSuperAdmin() && isValidId(courseCode);
+    }
+
+    match /admin_allowlist/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (adminId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(adminId) && isValidAdminAllowlist(incoming())
+        && incoming().addedAtUtc == request.time && incoming().addedBySub == request.auth.uid && isSuperAdmin();
+      allow update: if isVerifiedUser() && isValidId(adminId) && isValidAdminAllowlist(incoming())
+        && incoming().addedAtUtc == existing().addedAtUtc && incoming().addedBySub == existing().addedBySub
+        && isSuperAdmin();
+      allow delete: if isSuperAdmin() && isValidId(adminId);
+    }
+
+    // 1-to-1 Google UID lock preventing any single Google account from linking to more than one student
+    match /roster_uid_locks/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isCitEmail()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUidLock(incoming())
+        && incoming().googleSub == request.auth.uid
+        && incoming().emailLowercase == request.auth.token.email.lower()
+        && emailMatchesRegisterExact(incoming().registerNumberText)
+        && incoming().linkedAtUtc == request.time
+        && (
+          (
+            exists(/databases/$(database)/documents/roster/$(incoming().registerNumberText))
+            && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.active == true
+            && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.identityStatus == 'UNLINKED'
+            && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.googleSub == ''
+            && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.collegeEmailLowercase == request.auth.token.email.lower()
+          )
+          || (
+            !exists(/databases/$(database)/documents/roster/$(incoming().registerNumberText))
+            && isOfficialBatch2025Register(incoming().registerNumberText)
+            && getAfter(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.googleSub == request.auth.uid
+            && getAfter(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.identityStatus == 'ACTIVE'
+            && getAfter(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.collegeEmailLowercase == request.auth.token.email.lower()
+          )
+        );
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // Pre-imported 59-student roster is the sole identity authority. Self-registration is disabled.
+    match /roster/{registerNumberText} {
+      allow get: if isVerifiedUser() && isValidId(registerNumberText) && (
+        isAdmin()
+        || (isCitEmail() && resource == null && emailMatchesRegisterExact(registerNumberText))
+        || (isCitEmail() && existing().googleSub == request.auth.uid && emailMatchesRegisterExact(registerNumberText))
+        || (isCitEmail() && existing().googleSub == '' && existing().collegeEmailLowercase == request.auth.token.email.lower() && emailMatchesRegisterExact(registerNumberText))
+      );
+      allow list: if isAdmin() || (isCitEmail() && (
+        resource.data.googleSub == request.auth.uid
+        || (resource.data.googleSub == '' && resource.data.collegeEmailLowercase == request.auth.token.email.lower())
+      ));
+      allow create: if isVerifiedUser() && isValidId(registerNumberText) && isValidRoster(incoming())
+        && incoming().registerNumberText == registerNumberText
+        && incoming().updatedAtUtc == request.time
+        && incoming().updatedBySub == request.auth.uid
+        && (
+          isSuperAdmin()
+          || (
+            isCitEmail()
+            && emailMatchesRegisterExact(registerNumberText)
+            && isOfficialBatch2025Register(registerNumberText)
+            && incoming().googleSub == request.auth.uid
+            && incoming().collegeEmailLowercase == request.auth.token.email.lower()
+            && incoming().active == true
+            && incoming().identityStatus == 'ACTIVE'
+            && incoming().registerFormatException == false
+            && incoming().exceptionReason == ''
+            && incoming().linkedAtUtc == request.time
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+            && getAfter(/databases/$(database)/documents/roster_uid_locks/$(request.auth.uid)).data.registerNumberText == registerNumberText
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(registerNumberText) && isValidRoster(incoming())
+        && incoming().registerNumberText == existing().registerNumberText
+        && incoming().updatedAtUtc == request.time
+        && incoming().updatedBySub == request.auth.uid
+        && (
+          isSuperAdmin()
+          || (canWriteAdminCorrection() && incoming().diff(existing()).affectedKeys().hasOnly(['officialName', 'identityStatus', 'registerFormatException', 'exceptionReason', 'active', 'updatedAtUtc', 'updatedBySub']))
+          || (
+            isCitEmail()
+            && emailMatchesRegisterExact(registerNumberText)
+            && existing().googleSub == ''
+            && existing().active == true
+            && existing().identityStatus == 'UNLINKED'
+            && existing().collegeEmailLowercase == request.auth.token.email.lower()
+            && incoming().googleSub == request.auth.uid
+            && incoming().identityStatus == 'ACTIVE'
+            && incoming().linkedAtUtc == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['googleSub', 'identityStatus', 'linkedAtUtc', 'updatedAtUtc', 'updatedBySub'])
+            && getAfter(/databases/$(database)/documents/roster_uid_locks/$(request.auth.uid)).data.registerNumberText == registerNumberText
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(registerNumberText);
+
+      // Master-Gate subcollection enforcing sequential revision uniqueness per student
+      match /revision_slots/{slotId} {
+        allow get: if isVerifiedUser() && isValidId(registerNumberText) && isValidId(slotId)
+          && (isAdmin() || isStudentOwnerOfRoster(registerNumberText, request.auth.uid));
+        allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+        allow create: if isVerifiedUser() && isValidId(registerNumberText) && isValidId(slotId)
+          && isValidRevisionSlot(incoming())
+          && incoming().registerNumberText == registerNumberText
+          && incoming().committedAtUtc == request.time
+          && (
+            (
+              canWriteAdminCorrection()
+              && (
+                (('semester' in incoming()) && slotId == incoming().registerNumberText + '__s' + incoming().semester + '__r' + string(incoming().revisionNo))
+                || (('isSyntheticSample' in incoming()) && incoming().isSyntheticSample == true && slotId == incoming().registerNumberText + '__r' + string(incoming().revisionNo))
+              )
+            )
+            || (
+              incoming().studentUid == request.auth.uid
+              && isStudentOwnerOfRoster(registerNumberText, request.auth.uid)
+              && isCollectionOpenAndBeforeDeadline()
+              && ('semester' in incoming())
+              && isActiveSemesterForStudent(incoming().semester)
+              && slotId == incoming().registerNumberText + '__s' + incoming().semester + '__r' + string(incoming().revisionNo)
+              && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+            )
+          );
+        allow update: if false;
+        allow delete: if isSuperAdmin() && isValidId(registerNumberText) && isValidId(slotId) && existing().isSyntheticSample == true;
+      }
+    }
+
+    match /submission_history/{submissionId} {
+      allow get: if isVerifiedUser() && isValidId(submissionId)
+        && (isAdmin() || resource == null || resource.data.studentUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(submissionId) && isValidSubmissionHistory(incoming())
+        && incoming().submissionId == submissionId
+        && incoming().createdAtUtc == request.time
+        && (incoming().submissionState != 'COMMITTED' || incoming().committedAtUtc == request.time)
+        && (
+          (
+            incoming().submissionType == 'ADMIN_CORRECTION'
+            && canWriteAdminCorrection()
+          )
+          || (
+            incoming().submissionType in ['STUDENT_INITIAL', 'STUDENT_REVISION']
+            && incoming().studentUid == request.auth.uid
+            && incoming().verifiedEmail == request.auth.token.email.lower()
+            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
+            && isCollectionOpenAndBeforeDeadline()
+            && ('semester' in incoming())
+            && isActiveSemesterForStudent(incoming().semester)
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(submissionId) && isValidSubmissionHistory(incoming())
+        && existing().submissionState == 'PENDING'
+        && incoming().submissionState in ['COMMITTED', 'REJECTED', 'ABANDONED']
+        && incoming().submissionId == existing().submissionId
+        && incoming().registerNumberText == existing().registerNumberText
+        && incoming().studentUid == existing().studentUid
+        && incoming().revisionNo == existing().revisionNo
+        && incoming().payloadSha256 == existing().payloadSha256
+        && incoming().createdAtUtc == existing().createdAtUtc
+        && incoming().diff(existing()).affectedKeys().hasOnly(['submissionState', 'committedAtUtc'])
+        && (incoming().submissionState != 'COMMITTED' || incoming().committedAtUtc == request.time)
+        && (
+          incoming().submissionState != 'COMMITTED'
+          || !(existing().submissionType in ['STUDENT_INITIAL', 'STUDENT_REVISION'])
+          || (
+            ('semester' in existing())
+            && getAfter(/databases/$(database)/documents/roster/$(existing().registerNumberText)/revision_slots/$(existing().registerNumberText + '__s' + existing().semester + '__r' + string(existing().revisionNo))).data.submissionId == submissionId
+          )
+        )
+        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+      allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
+    }
+
+    match /subject_results/{resultDocId} {
+      allow get: if isVerifiedUser() && isValidId(resultDocId)
+        && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(resultDocId) && isValidSubjectResult(incoming())
+        && (
+          canWriteAdminCorrection()
+          || (
+            incoming().studentUid == request.auth.uid
+            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
+            && isCollectionOpenAndBeforeDeadline()
+            && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(resultDocId) && isValidSubjectResult(incoming())
+        && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
+        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+      allow delete: if isSuperAdmin() && isValidId(resultDocId) && existing().isSyntheticSample == true;
+    }
+
+    match /semester_summary/{submissionId} {
+      allow get: if isVerifiedUser() && isValidId(submissionId)
+        && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(submissionId) && isValidSemesterSummary(incoming())
+        && incoming().submissionId == submissionId
+        && (
+          canWriteAdminCorrection()
+          || (
+            incoming().studentUid == request.auth.uid
+            && incoming().finalConfirmation == true
+            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
+            && isCollectionOpenAndBeforeDeadline()
+            && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
+            && ('semester' in incoming())
+            && isActiveSemesterForStudent(incoming().semester)
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(submissionId) && isValidSemesterSummary(incoming())
+        && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
+        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+      allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
+    }
+
+    match /ocr_audit/{auditDocId} {
+      allow get: if isVerifiedUser() && isValidId(auditDocId)
+        && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(auditDocId) && isValidOcrAudit(incoming())
+        && (
+          canWriteAdminCorrection()
+          || (
+            incoming().studentUid == request.auth.uid
+            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
+            && isCollectionOpenAndBeforeDeadline()
+            && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(auditDocId) && isValidOcrAudit(incoming())
+        && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
+        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+      allow delete: if isSuperAdmin() && isValidId(auditDocId) && existing().isSyntheticSample == true;
+    }
+
+    match /unmatched_courses/{unmatchedDocId} {
+      allow get: if isVerifiedUser() && isValidId(unmatchedDocId)
+        && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(unmatchedDocId) && isValidUnmatchedCourse(incoming())
+        && (
+          canWriteAdminCorrection()
+          || (
+            incoming().studentUid == request.auth.uid
+            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
+            && isCollectionOpenAndBeforeDeadline()
+            && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(unmatchedDocId) && isValidUnmatchedCourse(incoming())
+        && (
+          (canWriteAdminCorrection() && incoming().diff(existing()).affectedKeys().hasOnly(['disposition', 'writeState']))
+          || (existing().writeState == 'STAGED' && incoming().writeState == 'READY' && existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline() && incoming().diff(existing()).affectedKeys().hasOnly(['writeState']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(unmatchedDocId) && existing().isSyntheticSample == true;
+    }
+
+    match /consent_records/{submissionId} {
+      allow get: if isVerifiedUser() && isValidId(submissionId)
+        && (isAdmin() || resource == null || existing().studentUid == request.auth.uid);
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.studentUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(submissionId) && isValidConsentRecord(incoming())
+        && incoming().submissionId == submissionId
+        && incoming().acceptedAtUtc == request.time
+        && (
+          canWriteAdminCorrection()
+          || (
+            incoming().studentUid == request.auth.uid
+            && incoming().accepted == true
+            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
+            && isCollectionOpenAndBeforeDeadline()
+            && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
+            && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(submissionId) && isValidConsentRecord(incoming())
+        && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
+        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+      allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
+    }
+
+    match /admin_corrections/{correctionId} {
+      allow get: if isAdmin() && isValidId(correctionId);
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(correctionId) && isValidAdminCorrection(incoming())
+        && incoming().correctionId == correctionId
+        && incoming().adminGoogleSub == request.auth.uid
+        && incoming().adminEmail == request.auth.token.email.lower()
+        && incoming().reason.matches('.*\\S.*')
+        && incoming().createdAtUtc == request.time
+        && getAfter(/databases/$(database)/documents/submission_history/$(incoming().newSubmissionId)).data.submissionType == 'ADMIN_CORRECTION'
+        && getAfter(/databases/$(database)/documents/submission_history/$(incoming().newSubmissionId)).data.registerNumberText == incoming().registerNumberText
+        && canWriteAdminCorrection();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Shared public holiday wish-spark counter (single non-PII doc, strict +1 atomic step only)
+    match /public_stats/wish_sparks {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isValidWishSparks(incoming())
+        && incoming().count == 1
+        && incoming().updatedAtUtc == request.time;
+      allow update: if isValidWishSparks(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAtUtc'])
+        && incoming().count == existing().count + 1
+        && incoming().updatedAtUtc == request.time;
+      allow delete: if false;
+    }
+  }
+}

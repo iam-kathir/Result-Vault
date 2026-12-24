@@ -1,0 +1,8 @@
+{
+  "name": "Result Vault — Semester Result Collection Portal",
+  "description": "Verify and submit semester provisional results (Semesters I–X) with local in-browser PDF/OCR extraction, roster-matched Google Sign-In, immutable revision history, and audited admin exports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

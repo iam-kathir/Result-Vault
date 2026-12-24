@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "ConfigEntry": {
+      "title": "ConfigEntry",
+      "description": "Operational key-value setting read by server rules and clients on every submission.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 64, "pattern": "^[A-Z0-9_]+$" },
+        "value": { "type": "string", "maxLength": 500 },
+        "timestampValue": { "type": "string", "format": "date-time" },
+        "updatedAtUtc": { "type": "string", "format": "date-time" },
+        "updatedBySub": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["key", "value", "updatedAtUtc", "updatedBySub", "description"]
+    },
+    "RosterEntry": {
+      "title": "RosterEntry",
+      "description": "Authoritative student eligibility and canonical identity record.",
+      "type": "object",
+      "properties": {
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "officialName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "collegeEmailLowercase": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "googleSub": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "identityStatus": { "type": "string", "enum": ["UNLINKED", "ACTIVE", "SUSPENDED", "EXCEPTION_REVIEW"] },
+        "registerFormatException": { "type": "boolean" },
+        "exceptionReason": { "type": "string", "maxLength": 300 },
+        "linkedAtUtc": { "type": "string", "format": "date-time" },
+        "updatedAtUtc": { "type": "string", "format": "date-time" },
+        "updatedBySub": { "type": "string", "maxLength": 128 },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["registerNumberText", "officialName", "collegeEmailLowercase", "googleSub", "active", "identityStatus", "registerFormatException", "exceptionReason", "updatedAtUtc", "updatedBySub"]
+    },
+    "RosterUidLockEntry": {
+      "title": "RosterUidLockEntry",
+      "description": "Immutable 1-to-1 lock binding one verified Google UID to exactly one roster register number.",
+      "type": "object",
+      "properties": {
+        "googleSub": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "emailLowercase": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "linkedAtUtc": { "type": "string", "format": "date-time" }
+      },
+      "required": ["googleSub", "registerNumberText", "emailLowercase", "linkedAtUtc"]
+    },
+    "SubjectMasterEntry": {
+      "title": "SubjectMasterEntry",
+      "description": "Official course master record for any semester (I–X or ALL).",
+      "type": "object",
+      "properties": {
+        "courseCode": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[A-Z0-9]+$" },
+        "officialCourseName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "courseType": { "type": "string", "enum": ["REGULAR", "HUMAN_VALUES", "OPTIONAL"] },
+        "activeForCollection": { "type": "boolean" },
+        "officialCredits": { "type": "string", "maxLength": 12 },
+        "allowedResultStatuses": { "type": "array" },
+        "allowedGrades": { "type": "array" },
+        "gradePointRequired": { "type": "boolean" },
+        "masterVersion": { "type": "string", "maxLength": 32 },
+        "semester": { "type": "string", "enum": ["ALL", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"] },
+        "updatedAtUtc": { "type": "string", "format": "date-time" },
+        "updatedBySub": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["courseCode", "officialCourseName", "courseType", "activeForCollection", "officialCredits", "allowedResultStatuses", "allowedGrades", "gradePointRequired", "masterVersion", "updatedAtUtc", "updatedBySub"]
+    },
+    "AdminAllowlistEntry": {
+      "title": "AdminAllowlistEntry",
+      "description": "Authorized administrator account and RBAC role.",
+      "type": "object",
+      "properties": {
+        "googleSub": { "type": "string", "maxLength": 128 },
+        "emailLowercase": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "RESULT_ADMIN", "READ_ONLY_ADMIN"] },
+        "active": { "type": "boolean" },
+        "permissionScope": { "type": "string", "maxLength": 300 },
+        "addedAtUtc": { "type": "string", "format": "date-time" },
+        "addedBySub": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["googleSub", "emailLowercase", "role", "active", "permissionScope", "addedAtUtc", "addedBySub"]
+    },
+    "SubmissionHistoryEntry": {
+      "title": "SubmissionHistoryEntry",
+      "description": "Sole authoritative commit record for student submissions, revisions, and admin corrections.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "verifiedEmail": { "type": "string", "maxLength": 180 },
+        "revisionNo": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "submissionType": { "type": "string", "enum": ["STUDENT_INITIAL", "STUDENT_REVISION", "ADMIN_CORRECTION"] },
+        "supersedesSubmissionId": { "type": "string", "maxLength": 128 },
+        "submissionState": { "type": "string", "enum": ["PENDING", "COMMITTED", "REJECTED", "ABANDONED"] },
+        "payloadSha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "createdAtUtc": { "type": "string", "format": "date-time" },
+        "committedAtUtc": { "type": "string", "format": "date-time" },
+        "schemaVersion": { "type": "string", "maxLength": 32 },
+        "provisionalResultFlag": { "type": "boolean" },
+        "semester": { "type": "string", "enum": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"] },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "verifiedEmail", "revisionNo", "submissionType", "supersedesSubmissionId", "submissionState", "payloadSha256", "createdAtUtc", "schemaVersion", "provisionalResultFlag"]
+    },
+    "RevisionSlotEntry": {
+      "title": "RevisionSlotEntry",
+      "description": "Sequential revision uniqueness guard preventing concurrent stale-tab overwrites.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "revisionNo": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "semester": { "type": "string", "enum": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"] },
+        "committedAtUtc": { "type": "string", "format": "date-time" },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "revisionNo", "committedAtUtc"]
+    },
+    "SubjectResultEntry": {
+      "title": "SubjectResultEntry",
+      "description": "Per-subject verified result row attached to one immutable submission snapshot.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "courseCode": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[A-Z0-9]+$" },
+        "courseNameSnapshot": { "type": "string", "maxLength": 160 },
+        "resultStatus": { "type": "string", "enum": ["GRADED", "PRESENT", "ATTENDED", "NOT_ATTENDED", "ABSENT", "WITHDREW", "OTHER_OFFICIAL_STATUS"] },
+        "officialStatusCode": { "type": "string", "maxLength": 24 },
+        "verifiedGrade": { "type": "string", "maxLength": 8 },
+        "verifiedGradePoint": { "type": "string", "maxLength": 16 },
+        "ocrGrade": { "type": "string", "maxLength": 24 },
+        "ocrGradePoint": { "type": "string", "maxLength": 24 },
+        "extractionMethod": { "type": "string", "enum": ["PDF_TEXT", "TESSERACT", "MANUAL", "CARRIED_FORWARD"] },
+        "reviewState": { "type": "string", "enum": ["CONFIRMED", "CORRECTED", "MANUAL_ENTRY", "NOT_APPLICABLE"] },
+        "writeState": { "type": "string", "enum": ["STAGED", "READY"] },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "courseCode", "courseNameSnapshot", "resultStatus", "officialStatusCode", "verifiedGrade", "verifiedGradePoint", "ocrGrade", "ocrGradePoint", "extractionMethod", "reviewState", "writeState"]
+    },
+    "SemesterSummaryEntry": {
+      "title": "SemesterSummaryEntry",
+      "description": "Verified semester GPA and manually entered cumulative CGPA summary.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "semester": { "type": "string", "enum": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"] },
+        "semesterIiiGpa": { "type": "string", "maxLength": 16 },
+        "cgpaUpToSemesterIii": { "type": "string", "maxLength": 16 },
+        "finalConfirmation": { "type": "boolean" },
+        "writeState": { "type": "string", "enum": ["STAGED", "READY"] },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "semester", "semesterIiiGpa", "cgpaUpToSemesterIii", "finalConfirmation", "writeState"]
+    },
+    "OcrAuditEntry": {
+      "title": "OcrAuditEntry",
+      "description": "Field-level OCR provenance comparing raw/normalized tokens to student-verified values.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "fieldKey": { "type": "string", "maxLength": 64 },
+        "courseCode": { "type": "string", "maxLength": 24 },
+        "originalOcrValue": { "type": "string", "maxLength": 200 },
+        "normalizedOcrValue": { "type": "string", "maxLength": 200 },
+        "finalVerifiedValue": { "type": "string", "maxLength": 200 },
+        "wasCorrected": { "type": "boolean" },
+        "confidence": { "type": "string", "maxLength": 16 },
+        "extractionMethod": { "type": "string", "enum": ["PDF_TEXT", "TESSERACT", "MANUAL", "CARRIED_FORWARD"] },
+        "reviewState": { "type": "string", "enum": ["CONFIRMED", "CORRECTED", "MANUAL_ENTRY", "LOW_CONFIDENCE"] },
+        "writeState": { "type": "string", "enum": ["STAGED", "READY"] },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "fieldKey", "courseCode", "originalOcrValue", "normalizedOcrValue", "finalVerifiedValue", "wasCorrected", "confidence", "extractionMethod", "reviewState", "writeState"]
+    },
+    "UnmatchedCourseEntry": {
+      "title": "UnmatchedCourseEntry",
+      "description": "Unknown or ambiguous course row preserved for student/admin review.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "rawCourseCode": { "type": "string", "maxLength": 64 },
+        "normalizedCourseCode": { "type": "string", "maxLength": 64 },
+        "rawCourseName": { "type": "string", "maxLength": 200 },
+        "rawGrade": { "type": "string", "maxLength": 24 },
+        "rawGradePoint": { "type": "string", "maxLength": 24 },
+        "pageNumber": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "extractionMethod": { "type": "string", "enum": ["PDF_TEXT", "TESSERACT", "MANUAL", "CARRIED_FORWARD"] },
+        "confidence": { "type": "string", "maxLength": 16 },
+        "disposition": { "type": "string", "enum": ["STUDENT_REVIEWED", "ADMIN_REVIEW", "UNRESOLVED"] },
+        "writeState": { "type": "string", "enum": ["STAGED", "READY"] },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "rawCourseCode", "normalizedCourseCode", "rawCourseName", "rawGrade", "rawGradePoint", "pageNumber", "extractionMethod", "confidence", "disposition", "writeState"]
+    },
+    "ConsentRecordEntry": {
+      "title": "ConsentRecordEntry",
+      "description": "Audit record of the exact consent notice version accepted by the student.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "noticeVersion": { "type": "string", "maxLength": 32 },
+        "accepted": { "type": "boolean" },
+        "acceptedAtUtc": { "type": "string", "format": "date-time" },
+        "writeState": { "type": "string", "enum": ["STAGED", "READY"] },
+        "isSyntheticSample": { "type": "boolean" }
+      },
+      "required": ["submissionId", "registerNumberText", "studentUid", "noticeVersion", "accepted", "acceptedAtUtc", "writeState"]
+    },
+    "AdminCorrectionEntry": {
+      "title": "AdminCorrectionEntry",
+      "description": "Immutable audit record of an admin-authored correction revision.",
+      "type": "object",
+      "properties": {
+        "correctionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "oldSubmissionId": { "type": "string", "maxLength": 128 },
+        "newSubmissionId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "registerNumberText": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fieldKey": { "type": "string", "maxLength": 64 },
+        "previousValue": { "type": "string", "maxLength": 300 },
+        "correctedValue": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "adminGoogleSub": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 180 },
+        "createdAtUtc": { "type": "string", "format": "date-time" },
+        "writeState": { "type": "string", "enum": ["STAGED", "READY"] }
+      },
+      "required": ["correctionId", "oldSubmissionId", "newSubmissionId", "registerNumberText", "fieldKey", "previousValue", "correctedValue", "reason", "adminGoogleSub", "adminEmail", "createdAtUtc", "writeState"]
+    },
+    "PublicWishSparksEntry": {
+      "title": "PublicWishSparksEntry",
+      "description": "Single non-PII community counter tracking total holiday wish sparks sent by visitors.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "integer", "minimum": 1, "maximum": 100000000 },
+        "updatedAtUtc": { "type": "string", "format": "date-time" }
+      },
+      "required": ["count", "updatedAtUtc"]
+    }
+  },
+  "firestore": {
+    "/config/{configKey}": {
+      "schema": { "$ref": "#/entities/ConfigEntry" },
+      "description": "Global operational settings (collection open flag, UTC deadline, notice version, limits)."
+    },
+    "/roster/{registerNumberText}": {
+      "schema": { "$ref": "#/entities/RosterEntry" },
+      "description": "Authoritative student cohort roster keyed by plain-text register number."
+    },
+    "/roster_uid_locks/{uid}": {
+      "schema": { "$ref": "#/entities/RosterUidLockEntry" },
+      "description": "Immutable 1-to-1 Google UID to registerNumberText lock preventing multi-account claiming."
+    },
+    "/subject_master/{courseCode}": {
+      "schema": { "$ref": "#/entities/SubjectMasterEntry" },
+      "description": "Configured courses across semesters and approved grading/status matrix."
+    },
+    "/admin_allowlist/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminAllowlistEntry" },
+      "description": "Role-based admin authorization allowlist."
+    },
+    "/submission_history/{submissionId}": {
+      "schema": { "$ref": "#/entities/SubmissionHistoryEntry" },
+      "description": "Sole commit source of truth for student submissions, revisions, and admin corrections."
+    },
+    "/roster/{registerNumberText}/revision_slots/{slotId}": {
+      "schema": { "$ref": "#/entities/RevisionSlotEntry" },
+      "description": "Atomic revision-number uniqueness guard subcollection keyed as {registerNumberText}__s{semester}__r{revisionNo} (or {registerNumberText}__r{revisionNo} for admin synthetic samples)."
+    },
+    "/subject_results/{resultDocId}": {
+      "schema": { "$ref": "#/entities/SubjectResultEntry" },
+      "description": "Per-subject verified result records linked by submissionId."
+    },
+    "/semester_summary/{submissionId}": {
+      "schema": { "$ref": "#/entities/SemesterSummaryEntry" },
+      "description": "Verified semester GPA and manual cumulative CGPA summary."
+    },
+    "/ocr_audit/{auditDocId}": {
+      "schema": { "$ref": "#/entities/OcrAuditEntry" },
+      "description": "Field-level OCR extraction and student correction provenance records."
+    },
+    "/unmatched_courses/{unmatchedDocId}": {
+      "schema": { "$ref": "#/entities/UnmatchedCourseEntry" },
+      "description": "Preserved unknown/ambiguous course codes detected during extraction."
+    },
+    "/consent_records/{submissionId}": {
+      "schema": { "$ref": "#/entities/ConsentRecordEntry" },
+      "description": "Timestamped consent notice acceptance records."
+    },
+    "/admin_corrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/AdminCorrectionEntry" },
+      "description": "Immutable audit log of admin correction revisions."
+    },
+    "/public_stats/wish_sparks": {
+      "schema": { "$ref": "#/entities/PublicWishSparksEntry" },
+      "description": "Shared non-PII community wish-spark counter incremented atomically by +1."
+    }
+  }
+}

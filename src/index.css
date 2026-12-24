@@ -1,0 +1,405 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, Cambria, serif;
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Midnight Pine, Velvet Crimson & Candlelit Gold — Magical Holiday 2026 / 2027 */
+  --color-canvas: #050e0b;
+  --color-surface: #0b1b15;
+  --color-surface-elevated: #11261e;
+  --color-surface-subtle: #18342a;
+
+  --color-ink: #faf3e4;
+  --color-ink-secondary: #cad2cb;
+  --color-ink-muted: #9fb0a6;
+  --color-ink-on-accent: #050e0b;
+
+  --color-line: rgba(250, 243, 228, 0.1);
+  --color-line-strong: rgba(232, 196, 118, 0.28);
+
+  /* Luminous Candlelit Champagne Gold (Primary Accent & CTAs) */
+  --color-accent: #e8c476;
+  --color-accent-hover: #f7de9d;
+  --color-accent-soft: rgba(232, 196, 118, 0.12);
+  --color-accent-border: rgba(232, 196, 118, 0.36);
+
+  /* Velvet Crimson (Gift Bows, Ribbons, Hearts & Warm Sparks) */
+  --color-crimson: #b83242;
+  --color-crimson-bright: #df5464;
+  --color-crimson-soft: rgba(184, 50, 66, 0.18);
+  --color-crimson-border: rgba(223, 84, 100, 0.36);
+
+  /* Crisp Semantic Status Colors (Distinct from festive velvet crimson) */
+  --color-ok: #34d399;
+  --color-ok-soft: rgba(52, 211, 153, 0.11);
+  --color-ok-border: rgba(52, 211, 153, 0.32);
+
+  --color-warn: #fbbf24;
+  --color-warn-soft: rgba(251, 191, 36, 0.11);
+  --color-warn-border: rgba(251, 191, 36, 0.32);
+
+  --color-bad: #fb7185;
+  --color-bad-soft: rgba(251, 113, 133, 0.12);
+  --color-bad-border: rgba(251, 113, 133, 0.36);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.02em;
+    font-variation-settings: "SOFT" 80, "opsz" 48;
+  }
+
+  select option {
+    background-color: #0b1b15;
+    color: #faf3e4;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #82968b;
+  }
+
+  ::selection {
+    background-color: rgba(232, 196, 118, 0.3);
+    color: #fffdf7;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Frosted Midnight Pine surfaces (static cards skip costly backdrop-blur over animated canvas) */
+.luxury-card {
+  background:
+    linear-gradient(170deg, rgba(250, 243, 228, 0.05) 0%, rgba(232, 196, 118, 0.025) 45%, rgba(5, 14, 11, 0.14) 100%),
+    rgba(11, 27, 21, 0.88);
+  border: 1px solid rgba(250, 243, 228, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 228, 0.09), 0 18px 46px -22px rgba(0, 0, 0, 0.85);
+}
+
+.luxury-card-elevated {
+  background:
+    linear-gradient(165deg, rgba(232, 196, 118, 0.1) 0%, rgba(184, 50, 66, 0.045) 48%, rgba(5, 14, 11, 0.22) 100%),
+    rgba(14, 34, 26, 0.92);
+  border: 1px solid rgba(232, 196, 118, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 218, 0.18), 0 26px 68px -26px rgba(0, 0, 0, 0.92);
+}
+
+.glass-night {
+  background:
+    linear-gradient(160deg, rgba(250, 243, 228, 0.075) 0%, rgba(232, 196, 118, 0.03) 50%, rgba(5, 14, 11, 0.28) 100%),
+    rgba(8, 22, 17, 0.72);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(232, 196, 118, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 225, 0.16),
+    0 24px 60px -24px rgba(0, 0, 0, 0.9);
+}
+
+/* Pointer-tracking golden spotlight glass card */
+.glass-spotlight {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(360px circle at var(--mx, 50%) var(--my, 50%), rgba(232, 196, 118, 0.15), transparent 62%),
+    linear-gradient(168deg, rgba(250, 243, 228, 0.06) 0%, rgba(5, 14, 11, 0.28) 100%),
+    rgba(11, 27, 21, 0.88);
+  border: 1px solid rgba(232, 196, 118, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 220, 0.1), 0 18px 46px -22px rgba(0, 0, 0, 0.82);
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1), border-color 220ms ease, box-shadow 260ms ease;
+}
+
+.glass-spotlight:hover {
+  transform: translateY(-4px);
+  border-color: rgba(232, 196, 118, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 220, 0.18), 0 26px 56px -24px rgba(232, 196, 118, 0.22);
+}
+
+/* Luminous brushed champagne-gold primary button with light sweep */
+.btn-gold {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #f9e4ad 0%, #e8c476 48%, #c99a47 100%);
+  color: #050e0b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 240, 0.72),
+    0 10px 28px -10px rgba(232, 196, 118, 0.58);
+  transition:
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms ease,
+    box-shadow 220ms ease,
+    opacity 150ms ease;
+}
+
+.btn-gold::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, 0.42) 50%, transparent 72%);
+  transform: translateX(-115%);
+  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-gold:hover:not(:disabled)::after {
+  transform: translateX(115%);
+}
+
+.btn-gold:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 240, 0.85),
+    0 14px 36px -10px rgba(232, 196, 118, 0.72);
+}
+
+.btn-gold:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.btn-gold:focus-visible {
+  outline: 2px solid #fff3cf;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(232, 196, 118, 0.28), 0 14px 36px -10px rgba(232, 196, 118, 0.72);
+}
+
+/* Subtle shimmering gold accent on hero word */
+@keyframes heroTextShimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.hero-gold-shimmer {
+  background: linear-gradient(110deg, #e5be6a 0%, #fff1c9 40%, #d8a552 62%, #f8e2a7 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: heroTextShimmer 6.5s ease-in-out infinite;
+}
+
+/* Slow cinematic Ken Burns drift on hero backdrop */
+@keyframes kenBurnsSlow {
+  0%, 100% { transform: scale(1.0) translate3d(0, 0, 0); }
+  50% { transform: scale(1.065) translate3d(-0.8%, -0.5%, 0); }
+}
+
+.ken-burns-slow {
+  animation: kenBurnsSlow 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Soft film grain texture */
+.grain-overlay {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Gentle warm ambient glow drift */
+@keyframes ambientDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.72; }
+  50% { transform: translate3d(1.5%, 2%, 0) scale(1.05); opacity: 0.95; }
+}
+
+.ambient-orb {
+  animation: ambientDrift 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Fairy-light top hairline shimmer */
+@keyframes fairyShimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.fairy-garland-line {
+  background: linear-gradient(
+    90deg,
+    rgba(232, 196, 118, 0.1) 0%,
+    rgba(249, 228, 173, 0.85) 22%,
+    rgba(223, 84, 100, 0.65) 48%,
+    rgba(52, 211, 153, 0.5) 72%,
+    rgba(249, 228, 173, 0.85) 90%,
+    rgba(232, 196, 118, 0.1) 100%
+  );
+  background-size: 220% 100%;
+  animation: fairyShimmer 9s ease-in-out infinite;
+}
+
+/* Strung fairy-light bulb twinkle */
+@keyframes bulbTwinkle {
+  0%, 100% { opacity: 0.42; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+.fairy-bulb {
+  will-change: transform, opacity;
+  animation: bulbTwinkle var(--bulb-dur, 3.4s) ease-in-out var(--bulb-delay, 0s) infinite;
+}
+
+/* Glowing wishes marquee ribbon */
+@keyframes wishesMarquee {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+
+.wishes-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: wishesMarquee 36s linear infinite;
+}
+
+.wishes-marquee:hover .wishes-marquee-track {
+  animation-play-state: paused;
+}
+
+/* Core motion helpers */
+:root {
+  --ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes modalIn {
+  from { transform: translateY(12px) scale(0.97); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes drawerIn {
+  from { transform: translateX(36px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes toastIn {
+  from { transform: translateY(-10px) scale(0.98); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes errorShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  88% { transform: translateX(2px); }
+}
+@keyframes skeletonShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.animate-modal-in { animation: modalIn 280ms var(--ease-editorial) both; }
+.animate-drawer-in { animation: drawerIn 300ms var(--ease-editorial) both; }
+.animate-backdrop-in { animation: backdropIn 220ms var(--ease-editorial) both; }
+.animate-toast-in { animation: toastIn 260ms var(--ease-editorial) both; }
+.animate-error-shake { animation: errorShake 360ms var(--ease-editorial) both; }
+
+.skeleton-obsidian {
+  background: linear-gradient(90deg, rgba(255,255,255,0.03) 25%, rgba(232,196,118,0.12) 50%, rgba(255,255,255,0.03) 75%);
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.6s ease-in-out infinite;
+}
+
+.btn-motion {
+  transition:
+    transform 130ms var(--ease-press),
+    background-color 180ms var(--ease-editorial),
+    border-color 180ms var(--ease-editorial),
+    color 180ms var(--ease-editorial),
+    opacity 150ms var(--ease-editorial),
+    box-shadow 200ms var(--ease-editorial);
+}
+
+.btn-motion:active:not(:disabled) {
+  transform: scale(0.965);
+}
+
+.card-interactive {
+  transition:
+    transform 240ms var(--ease-editorial),
+    border-color 220ms var(--ease-editorial),
+    background-color 220ms var(--ease-editorial),
+    box-shadow 260ms var(--ease-editorial);
+}
+
+.card-interactive:hover {
+  transform: translateY(-3px);
+  border-color: var(--color-accent-border);
+  box-shadow: 0 20px 44px -22px rgba(232, 196, 118, 0.25);
+}
+
+.row-motion {
+  transition: background-color 160ms var(--ease-editorial), border-color 160ms var(--ease-editorial);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(232, 196, 118, 0.28) transparent;
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .ambient-orb,
+  .fairy-garland-line,
+  .fairy-bulb,
+  .hero-gold-shimmer,
+  .ken-burns-slow,
+  .wishes-marquee-track {
+    animation: none;
+  }
+  .hero-gold-shimmer {
+    color: var(--color-accent);
+    background: none;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
