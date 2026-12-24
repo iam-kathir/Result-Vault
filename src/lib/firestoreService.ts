@@ -631,6 +631,7 @@ export async function submitStudentResultAtomically(
   const slotId = `${payload.roster.registerNumberText}__s${sem}__r${nextRevisionNo}`;
   const slotRef = doc(db, 'roster', payload.roster.registerNumberText, 'revision_slots', slotId);
 
+  let currentStep = 'preflight';
   try {
     // 1. Pre-flight idempotency, launch gate & concurrency check
     const [existingHistorySnap, openSnap, deadlineSnap, slotSnap] = await Promise.all([
@@ -892,6 +893,7 @@ export async function submitStudentResultAtomically(
 
     // 3. Create PENDING history marker + stage child docs in 2-doc batches (<= 10 rule lookups/batch)
     if (!alreadyStaged) {
+      currentStep = 'create_pending_history';
       await setDoc(historyRef, {
         submissionId: payload.submissionId,
         registerNumberText: payload.roster.registerNumberText,
@@ -923,6 +925,7 @@ export async function submitStudentResultAtomically(
     }
 
     if (docsToStage.length > 0) {
+      currentStep = `stage_batches(${docsToStage.length})`;
       const BATCH_SIZE = 4;
       const chunkedBatches: Promise<void>[] = [];
       for (let i = 0; i < docsToStage.length; i += BATCH_SIZE) {
@@ -936,6 +939,7 @@ export async function submitStudentResultAtomically(
     }
 
     // 4. Atomic final commit transaction: writes revision slot + marks history COMMITTED + promotes STAGED -> READY (0 rule lookups for updates)
+    currentStep = 'commit_transaction';
     const receipt = await runTransaction(db, async (tx) => {
       const txHistorySnap = await tx.get(historyRef);
       if (txHistorySnap.exists()) {
@@ -1065,7 +1069,7 @@ export async function submitStudentResultAtomically(
       }
       throw new SubmissionError(
         'NOT_ELIGIBLE',
-        'Permission denied by Firestore security rules. Verify your @cit.edu.in account is actively linked to your roster record, your active semester matches, and your submission fields are valid.'
+        `Permission denied at [${currentStep}]: ${msg}`
       );
     }
     throw new SubmissionError(
