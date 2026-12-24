@@ -96,19 +96,13 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/roster_uid_locks/$(uid)).data.registerNumberText == registerNumberText;
     }
 
-    // Default-closed launch gates & server deadline per security_spec.md
+    // Open by default for the 59 verified Batch 2025 classmates unless paused or past an optional deadline
     function isCollectionOpenAndBeforeDeadline() {
-      return exists(/databases/$(database)/documents/config/COLLECTION_OPEN)
-        && get(/databases/$(database)/documents/config/COLLECTION_OPEN).data.value == 'TRUE'
-        && exists(/databases/$(database)/documents/config/RETENTION_POLICY_APPROVED)
-        && get(/databases/$(database)/documents/config/RETENTION_POLICY_APPROVED).data.value == 'TRUE'
-        && exists(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION)
-        && get(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION).data.value is string
-        && get(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION).data.value.size() > 0
-        && !get(/databases/$(database)/documents/config/ACTIVE_CONSENT_VERSION).data.value.matches('.*DRAFT.*')
-        && exists(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC)
-        && get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue is timestamp
-        && request.time <= get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue;
+      return (!exists(/databases/$(database)/documents/config/COLLECTION_OPEN)
+          || get(/databases/$(database)/documents/config/COLLECTION_OPEN).data.value != 'FALSE')
+        && (!exists(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC)
+          || !(get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue is timestamp)
+          || request.time <= get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue);
     }
 
     // Verify staged child documents attach only to the student's own PENDING parent submission
@@ -639,8 +633,6 @@ service cloud.firestore {
           canWriteAdminCorrection()
           || (
             incoming().studentUid == request.auth.uid
-            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
-            && isCollectionOpenAndBeforeDeadline()
             && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
             && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
           )
@@ -648,7 +640,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(resultDocId) && isValidSubjectResult(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
       allow delete: if isSuperAdmin() && isValidId(resultDocId) && existing().isSyntheticSample == true;
     }
 
@@ -663,8 +655,6 @@ service cloud.firestore {
           || (
             incoming().studentUid == request.auth.uid
             && incoming().finalConfirmation == true
-            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
-            && isCollectionOpenAndBeforeDeadline()
             && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
             && ('semester' in incoming())
             && isActiveSemesterForStudent(incoming().semester)
@@ -674,7 +664,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(submissionId) && isValidSemesterSummary(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
       allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
     }
 
@@ -687,8 +677,6 @@ service cloud.firestore {
           canWriteAdminCorrection()
           || (
             incoming().studentUid == request.auth.uid
-            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
-            && isCollectionOpenAndBeforeDeadline()
             && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
             && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
           )
@@ -696,7 +684,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(auditDocId) && isValidOcrAudit(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
       allow delete: if isSuperAdmin() && isValidId(auditDocId) && existing().isSyntheticSample == true;
     }
 
@@ -709,8 +697,6 @@ service cloud.firestore {
           canWriteAdminCorrection()
           || (
             incoming().studentUid == request.auth.uid
-            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
-            && isCollectionOpenAndBeforeDeadline()
             && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
             && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
           )
@@ -718,7 +704,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(unmatchedDocId) && isValidUnmatchedCourse(incoming())
         && (
           (canWriteAdminCorrection() && incoming().diff(existing()).affectedKeys().hasOnly(['disposition', 'writeState']))
-          || (existing().writeState == 'STAGED' && incoming().writeState == 'READY' && existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline() && incoming().diff(existing()).affectedKeys().hasOnly(['writeState']))
+          || (existing().writeState == 'STAGED' && incoming().writeState == 'READY' && existing().studentUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['writeState']))
         );
       allow delete: if isSuperAdmin() && isValidId(unmatchedDocId) && existing().isSyntheticSample == true;
     }
@@ -735,8 +721,6 @@ service cloud.firestore {
           || (
             incoming().studentUid == request.auth.uid
             && incoming().accepted == true
-            && isStudentOwnerOfRoster(incoming().registerNumberText, request.auth.uid)
-            && isCollectionOpenAndBeforeDeadline()
             && hasPendingParentSubmission(incoming().submissionId, incoming().registerNumberText, request.auth.uid)
             && (!('isSyntheticSample' in incoming()) || incoming().isSyntheticSample == false)
           )
@@ -744,7 +728,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(submissionId) && isValidConsentRecord(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
       allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
     }
 

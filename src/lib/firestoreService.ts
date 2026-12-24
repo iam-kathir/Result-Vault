@@ -923,7 +923,7 @@ export async function submitStudentResultAtomically(
     }
 
     if (docsToStage.length > 0) {
-      const BATCH_SIZE = 2;
+      const BATCH_SIZE = 4;
       const chunkedBatches: Promise<void>[] = [];
       for (let i = 0; i < docsToStage.length; i += BATCH_SIZE) {
         const batch = writeBatch(db);
