@@ -79,7 +79,7 @@ import {
   SemesterCode,
   SubjectMasterRecord,
 } from '../types/domain';
-import { AnimatedSwitch, LUXURY_EASE, LUXURY_SPRING, SlidingTabs } from './MotionPrimitives';
+import { AnimatedSwitch, LUXURY_EASE, LUXURY_SPRING, SlidingTabs, StaggerGroup, StaggerItem } from './MotionPrimitives';
 
 type AdminTab = 'results' | 'roster' | 'config' | 'audit';
 type ResultFilter = 'all' | 'submitted' | 'not_submitted' | 'flagged' | 'u_grade';
@@ -1010,7 +1010,7 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
         )}
 
         {/* KPI Summary Strip (Single elevation, hairline-divided) */}
-        <div className="luxury-card rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--color-line)] overflow-hidden">
+        <StaggerGroup className="luxury-card rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--color-line)] overflow-hidden">
           {[
             {
               label: includeSynthetic ? 'Active roster (incl. test)' : 'Active roster',
@@ -1021,15 +1021,15 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
             { label: 'Not submitted', value: stats.notSubmitted, sub: 'Still pending' },
             { label: 'Flagged for review', value: stats.flagged, sub: 'OCR edits or unmatched' },
           ].map((kpi) => (
-            <div key={kpi.label} className="px-5 py-4 space-y-1">
+            <StaggerItem key={kpi.label} className="px-5 py-4 space-y-1">
               <p className="text-xs font-medium text-[var(--color-ink-muted)]">{kpi.label}</p>
               <p className="font-display text-3xl sm:text-4xl font-semibold tabular-nums text-[var(--color-ink)]">
                 {loading ? <span className="inline-block h-7 w-12 rounded skeleton-obsidian align-middle" /> : kpi.value}
               </p>
               <p className="text-xs text-[var(--color-ink-secondary)]">{kpi.sub}</p>
-            </div>
+            </StaggerItem>
           ))}
-        </div>
+        </StaggerGroup>
 
         {/* Prominent Readiness Banner (visible on all admin tabs whenever anything is paused or missing) */}
         {!loading &&

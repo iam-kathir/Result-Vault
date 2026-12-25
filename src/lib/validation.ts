@@ -505,9 +505,17 @@ export function evaluateGpaFeedback(
       b.maxInclusive ? gpa >= b.min && gpa <= b.max : gpa >= b.min && gpa < b.max
     ) || GPA_FEEDBACK_BANDS[GPA_FEEDBACK_BANDS.length - 1];
 
+  const pool = band.variants && band.variants.length > 0 ? band.variants : [{ heading: band.heading, message: band.message }];
+  const seedKey = `${officialName.trim().toLowerCase()}|${verifiedGpaRaw.trim()}`;
+  let hash = 0;
+  for (let i = 0; i < seedKey.length; i++) {
+    hash = (hash * 31 + seedKey.charCodeAt(i)) >>> 0;
+  }
+  const chosen = pool[hash % pool.length];
+
   return {
-    heading: firstName ? `${band.heading}, ${firstName}` : band.heading,
-    message: band.message,
+    heading: firstName ? `${chosen.heading}, ${firstName}` : chosen.heading,
+    message: chosen.message,
     isUSupport: false,
     nonGradeNote,
     passedAllNotice,

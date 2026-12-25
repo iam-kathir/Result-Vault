@@ -123,9 +123,20 @@
 }
 
 .step-rail-glass {
-  background: rgba(5, 14, 11, 0.82);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(5, 14, 11, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.9);
+}
+
+.subject-row-ready {
+  border-left: 2px solid rgba(52, 211, 153, 0.55);
+  padding-left: 0.875rem;
+}
+
+.subject-row-error {
+  border-left: 2px solid rgba(251, 113, 133, 0.8);
+  padding-left: 0.875rem;
 }
 
 .glass-night {

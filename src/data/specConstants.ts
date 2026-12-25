@@ -171,12 +171,18 @@ export const GRADE_DISPLAY_LABELS: Record<GradeValue, string> = {
   U: 'U (Fail)',
 };
 
+export interface GpaFeedbackVariant {
+  heading: string;
+  message: string;
+}
+
 export interface GpaFeedbackBand {
   min: number;
   max: number;
   maxInclusive: boolean;
   heading: string;
   message: string;
+  variants: GpaFeedbackVariant[];
 }
 
 export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
@@ -187,6 +193,23 @@ export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
     heading: 'Exceptional achievement',
     message:
       'That is an excellent semester result, and you have every reason to feel proud of the work behind it. Keep your curiosity alive, use what you have learned in practical projects, and look for challenges that help you grow beyond the classroom. Stay consistent rather than chasing perfection.',
+    variants: [
+      {
+        heading: 'Exceptional achievement',
+        message:
+          'That is an excellent semester result, and you have every reason to feel proud of the work behind it. Keep your curiosity alive, use what you have learned in practical projects, and look for challenges that help you grow beyond the classroom.',
+      },
+      {
+        heading: 'Outstanding mastery',
+        message:
+          'Your consistency and depth across subjects really shine through here. Take a moment to celebrate this milestone, then carry that same calm focus into real-world builds and research.',
+      },
+      {
+        heading: 'Leading with curiosity',
+        message:
+          'A remarkable semester! Remember that the best part of strong fundamentals is the freedom it gives you to explore bold ideas, mentor peers, and enjoy the craft.',
+      },
+    ],
   },
   {
     min: 8.5,
@@ -195,6 +218,23 @@ export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
     heading: 'Strong achievement',
     message:
       'You have built a strong academic result and a good base for what comes next. Keep strengthening the concepts you understand, revisit the topics that took extra effort, and turn your learning into practical skills. A steady routine and thoughtful questions can help you keep moving forward.',
+    variants: [
+      {
+        heading: 'Strong achievement',
+        message:
+          'You have built a strong academic result and a good base for what comes next. Keep strengthening the concepts you understand, revisit the topics that took extra effort, and turn your learning into practical skills.',
+      },
+      {
+        heading: 'Sharp & dependable progress',
+        message:
+          'This is a great reflection of steady effort. Pair these fundamentals with hands-on projects and collaborative problem solving, and the next semester will feel even smoother.',
+      },
+      {
+        heading: 'Great stride forward',
+        message:
+          'You have set a high bar with balanced performance across your courses. Keep asking good questions, protect your rest, and stay excited about what comes next.',
+      },
+    ],
   },
   {
     min: 7.5,
@@ -203,6 +243,23 @@ export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
     heading: 'Steady progress',
     message:
       'This is a solid checkpoint in your academic journey. Notice the habits that helped you reach this point, then choose one or two areas where you would like to improve. Consistent practice, asking doubts early and connecting theory with real examples can make your next semester stronger.',
+    variants: [
+      {
+        heading: 'Steady progress',
+        message:
+          'This is a solid checkpoint in your academic journey. Notice the habits that helped you reach this point, then choose one or two areas where you would like to improve. Consistent practice and real examples will make your next semester stronger.',
+      },
+      {
+        heading: 'Solid foundation',
+        message:
+          'You are moving forward with real stability. Pick one subject style you want to level up next term, keep your study rhythm gentle and regular, and trust your momentum.',
+      },
+      {
+        heading: 'Well-paced growth',
+        message:
+          'A dependable semester result that gives you plenty of room to stretch higher. Lean into what clicked for you this term and build small weekly habits around the rest.',
+      },
+    ],
   },
   {
     min: 6.5,
@@ -211,6 +268,23 @@ export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
     heading: 'Build your momentum',
     message:
       'You have a foundation to build on, and improvement does not need to happen all at once. Identify the subjects or concepts that felt difficult, break them into manageable practice sessions and ask for guidance when needed. Small, regular steps can make learning feel more manageable.',
+    variants: [
+      {
+        heading: 'Build your momentum',
+        message:
+          'You have a foundation to build on, and improvement does not need to happen all at once. Identify the subjects or concepts that felt difficult, break them into manageable practice sessions and ask for guidance when needed.',
+      },
+      {
+        heading: 'Room to rise',
+        message:
+          'Every strong climb starts from solid ground like this. Focus on clearing concepts early next semester—one topic at a time—and you will notice the jump in confidence right away.',
+      },
+      {
+        heading: 'Keep stepping forward',
+        message:
+          'You got through a demanding semester intact. Take the lessons from what felt tricky, team up with classmates for tricky labs, and give yourself a fresh, steady start.',
+      },
+    ],
   },
   {
     min: 5.0,
@@ -219,6 +293,23 @@ export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
     heading: 'Focus and strengthen',
     message:
       'Treat this result as information about where your attention may help most, not as a judgement of your ability. Start with the fundamentals, clear doubts early and make a realistic weekly plan. Recognise each concept you strengthen; progress is built through patient, repeated effort.',
+    variants: [
+      {
+        heading: 'Focus and strengthen',
+        message:
+          'Treat this result as information about where your attention may help most, not as a judgement of your ability. Start with the fundamentals, clear doubts early and make a realistic weekly plan.',
+      },
+      {
+        heading: 'Reset & rebuild',
+        message:
+          'A tough semester does not define your ceiling. Pick two core habits—short daily reviews and asking doubts early—and let patient, repeated effort do the heavy lifting.',
+      },
+      {
+        heading: 'One concept at a time',
+        message:
+          'You made it through, and now you know exactly where to aim your energy. Break next term into small weekly wins and celebrate every concept that clicks.',
+      },
+    ],
   },
   {
     min: 0.0,
@@ -227,6 +318,18 @@ export const GPA_FEEDBACK_BANDS: GpaFeedbackBand[] = [
     heading: 'A supported fresh start',
     message:
       'This result may feel challenging, but it does not define your potential or close the door on progress. Speak with your faculty or mentor, understand any academic requirements, and make a practical recovery plan with support. You do not need to solve everything today; begin with one supported step.',
+    variants: [
+      {
+        heading: 'A supported fresh start',
+        message:
+          'This result may feel challenging, but it does not define your potential or close the door on progress. Speak with your faculty or mentor, understand any academic requirements, and make a practical recovery plan with support.',
+      },
+      {
+        heading: 'You are not alone in this',
+        message:
+          'Hard semesters happen to capable people. Reach out to a mentor or trusted classmate, map out the next concrete step, and take it one calm week at a time.',
+      },
+    ],
   },
 ];
 

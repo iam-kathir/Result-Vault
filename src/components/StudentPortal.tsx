@@ -713,13 +713,13 @@ export function StudentPortal({
 
           <div className="pt-2 flex flex-wrap items-center gap-3">
             {!editingClosed && (
-              <button
+              <SpringButton
                 type="button"
                 onClick={handleStartNewRevision}
-                className="btn-motion min-h-[44px] px-5 py-2.5 text-sm font-medium text-[var(--color-ink)] bg-[var(--color-surface-elevated)] border border-[var(--color-line-strong)] hover:border-[var(--color-accent-border)] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] px-5 py-2.5 text-sm font-medium text-[var(--color-ink)] bg-[var(--color-surface-elevated)] border border-[var(--color-line-strong)] hover:border-[var(--color-accent-border)] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
               >
                 Create a new revision
-              </button>
+              </SpringButton>
             )}
           </div>
         </section>
@@ -730,7 +730,7 @@ export function StudentPortal({
   }
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 sm:px-6 pt-6 sm:pt-8 pb-28 lg:pb-12 space-y-6">
+    <div className="mx-auto max-w-[1440px] px-4 sm:px-6 pt-6 sm:pt-8 pb-32 lg:pb-12 space-y-6">
       {/* Panoramic Winter Banner Header (Locked to Admin Active Semester) */}
       <div className="relative overflow-hidden rounded-3xl border border-[var(--color-accent-border)] bg-gradient-to-r from-[#0a2118] to-[#050e0b] px-6 py-7 sm:px-8 sm:py-8">
         <img
@@ -872,7 +872,7 @@ export function StudentPortal({
       )}
 
       {/* Step 1: Canonical Identity */}
-      <section id="step-1" className="scroll-mt-20 luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
+      <section id="step-1" className="scroll-mt-[132px] luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
             01. Confirm your identity
@@ -941,7 +941,7 @@ export function StudentPortal({
       </section>
 
       {/* Step 2: Select Marksheet File (Local Processing Only) */}
-      <section id="step-2" className="scroll-mt-20 luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
+      <section id="step-2" className="scroll-mt-[132px] luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="space-y-0.5">
             <h2 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
@@ -1182,7 +1182,7 @@ export function StudentPortal({
         {/* Right Editable Result Form */}
         <div className="lg:col-span-7 space-y-6 min-w-0">
           {/* Step 3: Subject Review Matrix */}
-          <section id="step-3" className="scroll-mt-20 luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
+          <section id="step-3" className="scroll-mt-[132px] luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <h2 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
@@ -1220,7 +1220,16 @@ export function StudentPortal({
                 const isOptional = row.courseType === 'OPTIONAL';
 
                 return (
-                  <div key={row.courseCode} className="py-5 first:pt-2 last:pb-1 space-y-3 rounded-lg transition-colors duration-150">
+                  <div
+                    key={row.courseCode}
+                    className={`py-5 first:pt-2 last:pb-1 space-y-3 rounded-lg transition-all duration-200 ${
+                      rowErrors.length > 0
+                        ? 'subject-row-error'
+                        : rowComplete
+                          ? 'subject-row-ready'
+                          : ''
+                    }`}
+                  >
                     <div className="space-y-3">
                       {/* Course Identity */}
                       <div className="space-y-1">
@@ -1518,7 +1527,7 @@ export function StudentPortal({
           </section>
 
           {/* Step 4: Academic Performance */}
-          <section id="step-4" className="scroll-mt-20 luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
+          <section id="step-4" className="scroll-mt-[132px] luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
             <h2 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
               04. Semester GPA &amp; CGPA
             </h2>
@@ -1587,7 +1596,7 @@ export function StudentPortal({
           )}
 
           {/* Step 5: Final Confirmation & Submit */}
-          <section id="step-5" className="scroll-mt-20 luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
+          <section id="step-5" className="scroll-mt-[132px] luxury-card rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <h2 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
                 05. Confirm &amp; submit
