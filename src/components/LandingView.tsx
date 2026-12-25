@@ -77,7 +77,12 @@ export function LandingView({
 
   useGSAP(
     () => {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (
+        document.documentElement.dataset.effects !== 'on' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
 
       gsap.from('.hero-reveal', {
         y: 30,

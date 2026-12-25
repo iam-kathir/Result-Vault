@@ -394,20 +394,22 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .ambient-orb,
-  .fairy-garland-line,
-  .fairy-bulb,
-  .hero-gold-shimmer,
-  .ken-burns-slow,
-  .wishes-marquee-track {
+  html:not([data-effects="on"]) { scroll-behavior: auto; }
+  html:not([data-effects="on"]) .ambient-orb,
+  html:not([data-effects="on"]) .fairy-garland-line,
+  html:not([data-effects="on"]) .fairy-bulb,
+  html:not([data-effects="on"]) .hero-gold-shimmer,
+  html:not([data-effects="on"]) .ken-burns-slow,
+  html:not([data-effects="on"]) .wishes-marquee-track {
     animation: none;
   }
-  .hero-gold-shimmer {
+  html:not([data-effects="on"]) .hero-gold-shimmer {
     color: var(--color-accent);
     background: none;
   }
-  *, *::before, *::after {
+  html:not([data-effects="on"]) *,
+  html:not([data-effects="on"]) *::before,
+  html:not([data-effects="on"]) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

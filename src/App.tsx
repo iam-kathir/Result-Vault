@@ -135,6 +135,10 @@ function PortalShell() {
   };
 
   useEffect(() => {
+    document.documentElement.dataset.effects = effectsEnabled ? 'on' : 'off';
+  }, [effectsEnabled]);
+
+  useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
       setFirebaseUser(u);
       setAuthReady(true);
@@ -257,7 +261,7 @@ function PortalShell() {
             : 'ineligible';
 
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={effectsEnabled ? 'never' : 'user'}>
       <div className="relative min-h-screen flex flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]">
         <AmbientAtmosphere effectsEnabled={effectsEnabled} />
         <WinterMagicCanvas

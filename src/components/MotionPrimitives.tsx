@@ -73,7 +73,8 @@ export function HolidayConfettiBurst({ triggerKey }: { triggerKey: string }) {
   useEffect(() => {
     if (
       typeof window === 'undefined' ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      (document.documentElement.dataset.effects !== 'on' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     ) {
       return;
     }

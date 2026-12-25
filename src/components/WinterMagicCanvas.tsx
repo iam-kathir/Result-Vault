@@ -93,12 +93,7 @@ export function WinterMagicCanvas({
 
   useEffect(() => {
     if (!enabled) return;
-    if (
-      typeof window === 'undefined' ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
+    if (typeof window === 'undefined') return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
