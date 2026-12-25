@@ -9,6 +9,7 @@ import {
   Gift,
   Heart,
   RefreshCw,
+  Shuffle,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -59,6 +60,91 @@ const UNIVERSAL_WISHES = [
     body: 'May the coming year surprise you with kindness, good health, creative sparks, and reasons to smile on ordinary weekdays.',
     signoff: 'Happy New Year 2027',
   },
+  {
+    title: 'Calm over every deadline',
+    body: 'May your days feel unhurried when it matters most, your focus come easily, and your evenings leave plenty of room for things you love.',
+    signoff: 'Wishing you ease',
+  },
+  {
+    title: 'Unexpected good news',
+    body: 'Here is to messages that make you grin at your screen, opportunities that arrive right on time, and a year full of pleasant surprises.',
+    signoff: 'Sending good vibes',
+  },
+  {
+    title: 'Warmth around every table',
+    body: 'May your home and hostel rooms stay filled with good food, shared playlists, honest talks, and the comfort of people who truly get you.',
+    signoff: 'Stay cozy',
+  },
+  {
+    title: 'Steady growth, zero burnout',
+    body: 'May you learn things that excite you, build projects you are proud of, and still protect your sleep and peace of mind along the way.',
+    signoff: 'Rooting for you',
+  },
+  {
+    title: 'Laughter that echoes',
+    body: 'Wishing you inside jokes that last all semester, spontaneous walks with friends, and memories you will still smile about years from now.',
+    signoff: 'Here is to us',
+  },
+  {
+    title: 'Clarity when things feel noisy',
+    body: 'Whenever the week feels loud or overwhelming, may you find a quiet breath, a clear next step, and someone kind in your corner.',
+    signoff: 'Always in your corner',
+  },
+  {
+    title: 'Curiosity that pays off',
+    body: 'May every late-night rabbit hole, side project, and tough concept click into place at just the right moment in 2027.',
+    signoff: 'Keep exploring',
+  },
+  {
+    title: 'Gentle starts & strong finishes',
+    body: 'Whether you are starting fresh or building on last semester, may every step forward feel lighter, clearer, and deeply rewarding.',
+    signoff: 'Onwards & upwards',
+  },
+  {
+    title: 'Health, energy & good sleep',
+    body: 'Above every grade and goal, wishing you bright energy in the morning, peaceful rest at night, and health that carries you through.',
+    signoff: 'Look after yourself',
+  },
+  {
+    title: 'Moments worth remembering',
+    body: 'May your camera roll fill up with golden sunsets, group photos, celebratory treats, and ordinary days that turned out extraordinary.',
+    signoff: 'Make it memorable',
+  },
+  {
+    title: 'Confidence in your own pace',
+    body: 'You do not need to match anyone else’s timeline. Wishing you trust in your own path and pride in every milestone you reach.',
+    signoff: 'Believe in your pace',
+  },
+  {
+    title: 'Kindness returned tenfold',
+    body: 'Every time you helped a classmate, shared notes, or checked in on a friend—may all that goodness circle right back to you this year.',
+    signoff: 'With gratitude',
+  },
+  {
+    title: 'Cozy winter nights ahead',
+    body: 'Before the new semester kicks off, enjoy the cool breeze, warm drinks, favorite movies, and the quiet magic of late December.',
+    signoff: 'Merry Christmas',
+  },
+  {
+    title: 'Bold ideas & brave leaps',
+    body: 'May 2027 be the year you say yes to the internship, the talk, the competition, or the creative idea you have been keeping in your notes.',
+    signoff: 'Go for it',
+  },
+  {
+    title: 'Peace in the little things',
+    body: 'A good song on the commute, a breeze through the window, a problem finally solved—may your year be packed with small, bright joys.',
+    signoff: 'Warmest wishes',
+  },
+  {
+    title: 'Proud moments for you & family',
+    body: 'Wishing you moments this year that make your family beam with pride and remind you just how capable you really are.',
+    signoff: 'Shine bright',
+  },
+  {
+    title: 'Together into 2027',
+    body: 'No matter what the next semester brings, we have got this together. Wishing every single one of us a joyful, unforgettable 2027.',
+    signoff: 'Batch 2025 & beyond',
+  },
 ];
 
 const MARQUEE_PHRASES = [
@@ -69,7 +155,23 @@ const MARQUEE_PHRASES = [
   'Peace & bright mornings',
   'May every dream find light',
   'Joy for everyone near & far',
+  'Cozy nights & fresh starts',
+  'Little wins worth celebrating',
+  'Curiosity & steady growth',
+  'Laughter around every table',
+  'Health, rest & clear skies',
+  'Bold ideas in 2027',
+  'Grateful for the journey',
 ];
+
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
 /**
  * Delicate strung fairy-light garland hanging gently beneath the top bar.
@@ -264,13 +366,14 @@ export function InteractiveGiftCard({
   chimesEnabled?: boolean;
 }) {
   const [opened, setOpened] = useState(false);
+  const [shuffledWishes, setShuffledWishes] = useState(() => shuffleArray(UNIVERSAL_WISHES));
   const [wishIndex, setWishIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [copied, setCopied] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
-  const wish = UNIVERSAL_WISHES[wishIndex];
+  const wish = shuffledWishes[wishIndex];
 
   useEffect(() => {
     return () => {
@@ -300,17 +403,17 @@ export function InteractiveGiftCard({
   const handleStepWish = (step: 1 | -1) => {
     setDirection(step);
     setCopied(false);
-    setWishIndex((prev) => (prev + step + UNIVERSAL_WISHES.length) % UNIVERSAL_WISHES.length);
+    setWishIndex((prev) => (prev + step + shuffledWishes.length) % shuffledWishes.length);
     if (chimesEnabled) {
       playSoftHolidayChime('spark');
     }
   };
 
-  const handleJumpToWish = (targetIdx: number) => {
-    if (targetIdx === wishIndex) return;
-    setDirection(targetIdx > wishIndex ? 1 : -1);
+  const handleShuffleWishes = () => {
+    setDirection(1);
     setCopied(false);
-    setWishIndex(targetIdx);
+    setShuffledWishes(shuffleArray(UNIVERSAL_WISHES));
+    setWishIndex(0);
     if (chimesEnabled) {
       playSoftHolidayChime('spark');
     }
@@ -441,36 +544,38 @@ export function InteractiveGiftCard({
             </div>
 
             <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-medium text-[var(--color-accent)] tabular-nums">
-                  Wish {wishIndex + 1} of {UNIVERSAL_WISHES.length}
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="text-xs font-medium text-[var(--color-accent)] tabular-nums whitespace-nowrap">
+                  Wish {wishIndex + 1} of {shuffledWishes.length}
                 </span>
-                <div className="flex items-center gap-1.5" role="tablist" aria-label="Choose a New Year wish">
-                  {UNIVERSAL_WISHES.map((item, idx) => (
-                    <button
-                      key={item.title}
-                      type="button"
-                      role="tab"
-                      aria-selected={idx === wishIndex}
-                      aria-label={`Show wish ${idx + 1}: ${item.title}`}
-                      onClick={() => handleJumpToWish(idx)}
-                      className={`h-2 rounded-full transition-all duration-200 cursor-pointer ${
-                        idx === wishIndex
-                          ? 'w-5 bg-[var(--color-accent)]'
-                          : 'w-2 bg-[var(--color-ink)]/25 hover:bg-[var(--color-ink)]/50'
-                      }`}
-                    />
-                  ))}
+                <div className="w-24 sm:w-32 h-1.5 rounded-full bg-[var(--color-ink)]/15 overflow-hidden">
+                  <motion.div
+                    className="h-full origin-left rounded-full bg-[var(--color-accent)]"
+                    initial={false}
+                    animate={{ scaleX: (wishIndex + 1) / shuffledWishes.length }}
+                    transition={LUXURY_SPRING}
+                  />
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setOpened(false)}
-                className="btn-motion text-xs text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] px-3 py-1.5 min-h-[34px] rounded-lg border border-[var(--color-line)] bg-[#050e0b]/50 cursor-pointer whitespace-nowrap"
-              >
-                Wrap it up
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleShuffleWishes}
+                  title="Shuffle all wishes"
+                  className="btn-motion inline-flex items-center gap-1.5 text-xs text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] px-3 py-1.5 min-h-[34px] rounded-lg border border-[var(--color-accent-border)] bg-[#050e0b]/50 cursor-pointer whitespace-nowrap"
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  <span>Shuffle</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpened(false)}
+                  className="btn-motion text-xs text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] px-3 py-1.5 min-h-[34px] rounded-lg border border-[var(--color-line)] bg-[#050e0b]/50 cursor-pointer whitespace-nowrap"
+                >
+                  Wrap it up
+                </button>
+              </div>
             </div>
 
             <div className="relative z-10 my-auto py-2">
