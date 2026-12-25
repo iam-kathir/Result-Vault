@@ -522,13 +522,18 @@ function PortalShell() {
           </AnimatePresence>
         </div>
 
-        {/* Quiet Festive Footer with Greeting, Chimes & Effects Toggles */}
+        {/* Footer with Portal Attribution, Copyright & Display Toggles */}
         <footer className="relative z-10 border-t border-[var(--color-line)] bg-[#050E0B]/60 backdrop-blur-md py-6 px-4 sm:px-6 mt-12">
           <div className="mx-auto max-w-[1440px] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--color-ink-muted)]">
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2.5 gap-y-1 text-[var(--color-ink-secondary)]">
-              <span className="font-medium text-[var(--color-accent)]">Merry Christmas &amp; Happy New Year 2027</span>
-              <span aria-hidden="true">·</span>
-              <span>Wishing everyone a warm year ahead</span>
+            <div className="flex flex-col items-center sm:items-start gap-1 text-center sm:text-left">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-1 text-[var(--color-ink-secondary)]">
+                <span className="font-medium text-[var(--color-accent)]">Result Vault</span>
+                <span aria-hidden="true">·</span>
+                <span>Student Result Collection Portal</span>
+              </div>
+              <p className="text-[11px] text-[var(--color-ink-muted)]">
+                &copy; 2026&ndash;2027 Kathir. All rights reserved.
+              </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <span className="hidden lg:inline mr-1">Marksheets stay locally in your browser.</span>
