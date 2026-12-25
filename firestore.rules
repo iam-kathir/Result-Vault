@@ -88,11 +88,9 @@ service cloud.firestore {
     function isStudentOwnerOfRoster(registerNumberText, uid) {
       return isValidId(registerNumberText)
         && emailMatchesRegisterExact(registerNumberText)
-        && exists(/databases/$(database)/documents/roster/$(registerNumberText))
         && get(/databases/$(database)/documents/roster/$(registerNumberText)).data.active == true
         && get(/databases/$(database)/documents/roster/$(registerNumberText)).data.identityStatus == 'ACTIVE'
         && get(/databases/$(database)/documents/roster/$(registerNumberText)).data.googleSub == uid
-        && exists(/databases/$(database)/documents/roster_uid_locks/$(uid))
         && get(/databases/$(database)/documents/roster_uid_locks/$(uid)).data.registerNumberText == registerNumberText;
     }
 
