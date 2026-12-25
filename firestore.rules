@@ -99,6 +99,7 @@ service cloud.firestore {
       return (!exists(/databases/$(database)/documents/config/COLLECTION_OPEN)
           || get(/databases/$(database)/documents/config/COLLECTION_OPEN).data.value != 'FALSE')
         && (!exists(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC)
+          || !('timestampValue' in get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data)
           || !(get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue is timestamp)
           || request.time <= get(/databases/$(database)/documents/config/EDIT_DEADLINE_UTC).data.timestampValue);
     }
