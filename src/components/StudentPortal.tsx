@@ -1639,14 +1639,65 @@ export function StudentPortal({
             </div>
 
             <div className="space-y-2">
-              <SpringCheckbox checked={finalChecklistConfirmed} onChange={setFinalChecklistConfirmed}>
+              <SpringCheckbox
+                checked={finalChecklistConfirmed}
+                onChange={setFinalChecklistConfirmed}
+                className={validationAttempted && !finalChecklistConfirmed ? 'rounded-xl px-2.5 bg-[var(--color-bad-soft)] border border-[var(--color-bad-border)]' : ''}
+              >
                 I checked my name, register number, subjects, Semester {selectedSemester} GPA, and CGPA.
               </SpringCheckbox>
 
-              <SpringCheckbox checked={consentAccepted} onChange={setConsentAccepted}>
+              <SpringCheckbox
+                checked={consentAccepted}
+                onChange={setConsentAccepted}
+                className={validationAttempted && !consentAccepted ? 'rounded-xl px-2.5 bg-[var(--color-bad-soft)] border border-[var(--color-bad-border)]' : ''}
+              >
                 I agree to save this verified Semester {selectedSemester} entry for our class tracker.
               </SpringCheckbox>
             </div>
+
+            {(() => {
+              const missingPrechecks: Array<{ stepId: string; label: string }> = [];
+              if (!identityConfirmed) {
+                missingPrechecks.push({ stepId: 'step-1', label: '01. Confirm your identity checkbox is unchecked' });
+              }
+              if (subjects.some((s) => s.courseType === 'HUMAN_VALUES') && !humanValuesConfirmed) {
+                missingPrechecks.push({ stepId: 'step-3', label: '03. Human Values verification checkbox is unchecked' });
+              }
+              if (subjects.some((s) => s.courseType === 'OPTIONAL' && s.resultStatus === 'NOT_ATTENDED' && !s.explicitlyConfirmed)) {
+                missingPrechecks.push({ stepId: 'step-3', label: '03. Optional course Not Attended checkbox is unchecked' });
+              }
+              const errSubjCount = Object.keys(validation.subjectErrors).length;
+              if (errSubjCount > 0) {
+                missingPrechecks.push({ stepId: 'step-3', label: `03. ${errSubjCount} subject row(s) still need grades or status` });
+              }
+              if (!gpaCheck.valid || !cgpaCheck.valid) {
+                missingPrechecks.push({ stepId: 'step-4', label: '04. Enter valid Semester GPA and CGPA' });
+              }
+              if (missingPrechecks.length === 0) return null;
+              return (
+                <div className="rounded-xl border border-[var(--color-warn-border)] bg-[var(--color-warn-soft)] p-4 space-y-2.5">
+                  <p className="text-xs font-semibold text-[var(--color-warn)] flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Complete {missingPrechecks.length} earlier item(s) before submitting:</span>
+                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    {missingPrechecks.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() =>
+                          document.getElementById(item.stepId)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                        }
+                        className="text-left text-xs text-[var(--color-ink)] hover:text-[var(--color-accent)] underline underline-offset-2 cursor-pointer py-0.5"
+                      >
+                        {item.label} →
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {submitState === 'pending_retry' && (
               <div
