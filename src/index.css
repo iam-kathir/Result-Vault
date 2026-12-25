@@ -103,18 +103,29 @@
 /* Frosted Midnight Pine surfaces (static cards skip costly backdrop-blur over animated canvas) */
 .luxury-card {
   background:
-    linear-gradient(170deg, rgba(250, 243, 228, 0.05) 0%, rgba(232, 196, 118, 0.025) 45%, rgba(5, 14, 11, 0.14) 100%),
+    linear-gradient(170deg, rgba(250, 243, 228, 0.055) 0%, rgba(232, 196, 118, 0.025) 45%, rgba(5, 14, 11, 0.14) 100%),
     rgba(11, 27, 21, 0.88);
-  border: 1px solid rgba(250, 243, 228, 0.11);
-  box-shadow: inset 0 1px 0 rgba(255, 248, 228, 0.09), 0 18px 46px -22px rgba(0, 0, 0, 0.85);
+  border: 1px solid rgba(250, 243, 228, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 228, 0.1), 0 18px 46px -22px rgba(0, 0, 0, 0.85);
+  transition: border-color 220ms var(--ease-editorial), box-shadow 240ms var(--ease-editorial);
+}
+
+.luxury-card:hover {
+  border-color: rgba(232, 196, 118, 0.24);
 }
 
 .luxury-card-elevated {
   background:
-    linear-gradient(165deg, rgba(232, 196, 118, 0.1) 0%, rgba(184, 50, 66, 0.045) 48%, rgba(5, 14, 11, 0.22) 100%),
+    linear-gradient(165deg, rgba(232, 196, 118, 0.11) 0%, rgba(184, 50, 66, 0.045) 48%, rgba(5, 14, 11, 0.22) 100%),
     rgba(14, 34, 26, 0.92);
-  border: 1px solid rgba(232, 196, 118, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 246, 218, 0.18), 0 26px 68px -26px rgba(0, 0, 0, 0.92);
+  border: 1px solid rgba(232, 196, 118, 0.4);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 218, 0.2), 0 26px 68px -26px rgba(0, 0, 0, 0.92);
+}
+
+.step-rail-glass {
+  background: rgba(5, 14, 11, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
 .glass-night {

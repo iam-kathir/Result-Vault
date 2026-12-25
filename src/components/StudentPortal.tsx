@@ -781,12 +781,9 @@ export function StudentPortal({
         className="space-y-6"
       >
 
-      {/* Compact unboxed section progress strip (zero pills) */}
-      <nav
-        aria-label="Verification steps"
-        className="flex items-center gap-x-6 gap-y-2 overflow-x-auto no-scrollbar border-b border-[var(--color-line)] pb-3 text-xs"
-      >
-        {[
+      {/* Sticky interactive section progress rail with live completion bar */}
+      {(() => {
+        const steps = [
           {
             href: '#step-1',
             label: '01 Identity',
@@ -812,21 +809,44 @@ export function StudentPortal({
             label: '05 Submit',
             done: finalChecklistConfirmed && consentAccepted,
           },
-        ].map((item) => (
-          <a
-            key={item.href}
-            href={item.href}
-            className={`inline-flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap shrink-0 transition-colors duration-150 ${
-              item.done
-                ? 'text-[var(--color-ok)] font-medium'
-                : 'text-[var(--color-ink-muted)] hover:text-[var(--color-accent)]'
-            }`}
+        ];
+        const doneCount = steps.filter((s) => s.done).length;
+        return (
+          <nav
+            aria-label="Verification steps"
+            className="step-rail-glass sticky top-[66px] z-30 -mx-4 px-4 sm:mx-0 sm:px-4 rounded-xl border border-[var(--color-line)] pt-2.5 pb-2 text-xs shadow-sm"
           >
-            {item.done && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
-            <span>{item.label}</span>
-          </a>
-        ))}
-      </nav>
+            <div className="flex items-center justify-between gap-x-4 gap-y-2 overflow-x-auto no-scrollbar pb-2">
+              {steps.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById(item.href.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className={`inline-flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap shrink-0 transition-colors duration-150 py-0.5 ${
+                    item.done
+                      ? 'text-[var(--color-ok)] font-medium'
+                      : 'text-[var(--color-ink-muted)] hover:text-[var(--color-accent)]'
+                  }`}
+                >
+                  {item.done && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                  <span>{item.label}</span>
+                </a>
+              ))}
+            </div>
+            <div className="h-[2px] w-full rounded-full bg-[var(--color-line)] overflow-hidden">
+              <motion.div
+                className="h-full origin-left rounded-full bg-gradient-to-r from-[var(--color-ok)] via-[var(--color-accent)] to-[var(--color-accent-hover)]"
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: doneCount / steps.length }}
+                transition={LUXURY_SPRING}
+              />
+            </div>
+          </nav>
+        );
+      })()}
 
       {/* Paused / Optional Deadline Alert */}
       {editingClosed && (
