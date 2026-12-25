@@ -243,6 +243,15 @@ export async function resolveUserAccess(user: User): Promise<ResolvedAccess> {
             linkedAtUtc: new Date(),
           };
         } else {
+          if (candidate.active && candidate.identityStatus === 'ACTIVE' && candidate.googleSub === user.uid) {
+            // Self-heal missing 1-to-1 UID lock if roster row was already ACTIVE for this UID
+            await setDoc(doc(db, 'roster_uid_locks', user.uid), {
+              googleSub: user.uid,
+              registerNumberText: candidate.registerNumberText,
+              emailLowercase: emailLower,
+              linkedAtUtc: serverTimestamp(),
+            });
+          }
           roster = candidate;
         }
       } else {
@@ -631,16 +640,17 @@ export async function submitStudentResultAtomically(
   const slotId = `${payload.roster.registerNumberText}__s${sem}__r${nextRevisionNo}`;
   const slotRef = doc(db, 'roster', payload.roster.registerNumberText, 'revision_slots', slotId);
 
-  let currentStep = 'preflight';
+  let currentStep = 'preflight_config';
   try {
     // 1. Pre-flight idempotency, launch gate & concurrency check
-    const [existingHistorySnap, openSnap, deadlineSnap, activeSemSnap, slotSnap] = await Promise.all([
+    const [existingHistorySnap, openSnap, deadlineSnap, activeSemSnap] = await Promise.all([
       getDoc(historyRef),
       getDoc(doc(db, 'config', 'COLLECTION_OPEN')),
       getDoc(doc(db, 'config', 'EDIT_DEADLINE_UTC')),
       getDoc(doc(db, 'config', 'ACTIVE_SEMESTER')),
-      getDoc(slotRef),
     ]);
+    currentStep = 'preflight_slot';
+    const slotSnap = await getDoc(slotRef);
 
     const serverActiveSem = activeSemSnap.exists()
       ? String(activeSemSnap.data().value || DEFAULT_ACTIVE_SEMESTER).trim().toUpperCase()

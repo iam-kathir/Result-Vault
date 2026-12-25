@@ -473,8 +473,16 @@ service cloud.firestore {
           (
             exists(/databases/$(database)/documents/roster/$(incoming().registerNumberText))
             && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.active == true
-            && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.identityStatus == 'UNLINKED'
-            && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.googleSub == ''
+            && (
+              (
+                get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.identityStatus == 'UNLINKED'
+                && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.googleSub == ''
+              )
+              || (
+                get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.identityStatus == 'ACTIVE'
+                && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.googleSub == request.auth.uid
+              )
+            )
             && get(/databases/$(database)/documents/roster/$(incoming().registerNumberText)).data.collegeEmailLowercase == request.auth.token.email.lower()
           )
           || (
