@@ -620,7 +620,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/roster/$(existing().registerNumberText)/revision_slots/$(existing().registerNumberText + '__s' + existing().semester + '__r' + string(existing().revisionNo))).data.submissionId == submissionId
           )
         )
-        && (canWriteAdminCorrection() || (existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()));
+        && ((existing().studentUid == request.auth.uid && isStudentOwnerOfRoster(existing().registerNumberText, request.auth.uid) && isCollectionOpenAndBeforeDeadline()) || canWriteAdminCorrection());
       allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
     }
 
@@ -640,7 +640,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(resultDocId) && isValidSubjectResult(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
+        && (existing().studentUid == request.auth.uid || canWriteAdminCorrection());
       allow delete: if isSuperAdmin() && isValidId(resultDocId) && existing().isSyntheticSample == true;
     }
 
@@ -664,7 +664,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(submissionId) && isValidSemesterSummary(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
+        && (existing().studentUid == request.auth.uid || canWriteAdminCorrection());
       allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
     }
 
@@ -684,7 +684,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(auditDocId) && isValidOcrAudit(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
+        && (existing().studentUid == request.auth.uid || canWriteAdminCorrection());
       allow delete: if isSuperAdmin() && isValidId(auditDocId) && existing().isSyntheticSample == true;
     }
 
@@ -728,7 +728,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(submissionId) && isValidConsentRecord(incoming())
         && existing().writeState == 'STAGED' && incoming().writeState == 'READY'
         && incoming().diff(existing()).affectedKeys().hasOnly(['writeState'])
-        && (canWriteAdminCorrection() || existing().studentUid == request.auth.uid);
+        && (existing().studentUid == request.auth.uid || canWriteAdminCorrection());
       allow delete: if isSuperAdmin() && isValidId(submissionId) && existing().isSyntheticSample == true;
     }
 

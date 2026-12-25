@@ -634,12 +634,23 @@ export async function submitStudentResultAtomically(
   let currentStep = 'preflight';
   try {
     // 1. Pre-flight idempotency, launch gate & concurrency check
-    const [existingHistorySnap, openSnap, deadlineSnap, slotSnap] = await Promise.all([
+    const [existingHistorySnap, openSnap, deadlineSnap, activeSemSnap, slotSnap] = await Promise.all([
       getDoc(historyRef),
       getDoc(doc(db, 'config', 'COLLECTION_OPEN')),
       getDoc(doc(db, 'config', 'EDIT_DEADLINE_UTC')),
+      getDoc(doc(db, 'config', 'ACTIVE_SEMESTER')),
       getDoc(slotRef),
     ]);
+
+    const serverActiveSem = activeSemSnap.exists()
+      ? String(activeSemSnap.data().value || DEFAULT_ACTIVE_SEMESTER).trim().toUpperCase()
+      : DEFAULT_ACTIVE_SEMESTER;
+    if (serverActiveSem !== sem) {
+      throw new SubmissionError(
+        'EDITING_CLOSED',
+        `Active collection semester is Semester ${serverActiveSem}. Refresh the page to load the current semester.`
+      );
+    }
 
     let alreadyStaged = false;
     if (existingHistorySnap.exists()) {
@@ -735,11 +746,11 @@ export async function submitStudentResultAtomically(
           registerNumberText: payload.roster.registerNumberText,
           studentUid: currentUser.uid,
           courseCode: row.courseCode,
-          courseNameSnapshot: row.courseName,
+          courseNameSnapshot: row.courseName.slice(0, 160),
           resultStatus: row.resultStatus,
-          officialStatusCode: row.officialStatusCode.trim().toUpperCase(),
-          verifiedGrade: row.verifiedGrade.trim(),
-          verifiedGradePoint: row.verifiedGradePoint.trim(),
+          officialStatusCode: row.officialStatusCode.trim().toUpperCase().slice(0, 24),
+          verifiedGrade: row.verifiedGrade.trim().slice(0, 8),
+          verifiedGradePoint: row.verifiedGradePoint.trim().slice(0, 16),
           ocrGrade: row.ocrGrade.slice(0, 24),
           ocrGradePoint: row.ocrGradePoint.slice(0, 24),
           extractionMethod: row.extractionMethod,
@@ -764,7 +775,7 @@ export async function submitStudentResultAtomically(
             normalizedOcrValue: defaultVal,
             finalVerifiedValue: row.resultStatus,
             wasCorrected: corrected,
-            confidence: row.ocrConfidence || '',
+            confidence: (row.ocrConfidence || '').slice(0, 16),
             extractionMethod: row.extractionMethod,
             reviewState: corrected ? 'CORRECTED' : 'CONFIRMED',
             writeState: 'STAGED',
@@ -785,7 +796,7 @@ export async function submitStudentResultAtomically(
             normalizedOcrValue: (row.ocrGrade || '').slice(0, 200),
             finalVerifiedValue: (row.verifiedGrade || row.officialStatusCode || row.resultStatus).slice(0, 200),
             wasCorrected: gradeCorrected,
-            confidence: row.ocrConfidence || '',
+            confidence: (row.ocrConfidence || '').slice(0, 16),
             extractionMethod: row.extractionMethod,
             reviewState: gradeCorrected
               ? 'CORRECTED'
@@ -813,7 +824,7 @@ export async function submitStudentResultAtomically(
               normalizedOcrValue: (row.ocrGradePoint || '').slice(0, 200),
               finalVerifiedValue: (row.verifiedGradePoint || '').slice(0, 200),
               wasCorrected: gpCorrected,
-              confidence: row.ocrConfidence || '',
+              confidence: (row.ocrConfidence || '').slice(0, 16),
               extractionMethod: row.extractionMethod,
               reviewState: gpCorrected
                 ? 'CORRECTED'
@@ -861,7 +872,7 @@ export async function submitStudentResultAtomically(
           normalizedOcrValue: (a.raw || '').slice(0, 200),
           finalVerifiedValue: a.final.slice(0, 200),
           wasCorrected,
-          confidence: a.conf || '',
+          confidence: (a.conf || '').slice(0, 16),
           extractionMethod: a.raw ? (payload.subjects[0]?.extractionMethod || 'PDF_TEXT') : 'MANUAL',
           reviewState: wasCorrected ? 'CORRECTED' : a.raw ? 'CONFIRMED' : 'MANUAL_ENTRY',
           writeState: 'STAGED',
@@ -882,7 +893,7 @@ export async function submitStudentResultAtomically(
           rawCourseName: u.rawCourseName.slice(0, 200),
           rawGrade: u.rawGrade.slice(0, 24),
           rawGradePoint: u.rawGradePoint.slice(0, 24),
-          pageNumber: u.pageNumber,
+          pageNumber: Math.min(50, Math.max(0, Math.trunc(Number(u.pageNumber) || 0))),
           extractionMethod: u.extractionMethod,
           confidence: u.confidence.slice(0, 16),
           disposition: 'ADMIN_REVIEW',
@@ -926,7 +937,7 @@ export async function submitStudentResultAtomically(
 
     if (docsToStage.length > 0) {
       currentStep = `stage_batches(${docsToStage.length})`;
-      const BATCH_SIZE = 4;
+      const BATCH_SIZE = 2;
       const chunkedBatches: Promise<void>[] = [];
       for (let i = 0; i < docsToStage.length; i += BATCH_SIZE) {
         const batch = writeBatch(db);
@@ -2081,14 +2092,17 @@ export async function upsertAdminAllowlistEntry(
     throw new Error('Provide the admin’s Firebase/Google UID (alphanumeric, dashes, underscores).');
   }
   try {
-    await setDoc(doc(db, 'admin_allowlist', id), {
+    const adminRef = doc(db, 'admin_allowlist', id);
+    const existingSnap = await getDoc(adminRef);
+    const existingData = existingSnap.exists() ? existingSnap.data() : null;
+    await setDoc(adminRef, {
       googleSub: id,
       emailLowercase: params.emailLowercase.trim().toLowerCase(),
       role: params.role,
       active: params.active,
       permissionScope: params.permissionScope.trim() || params.role,
-      addedAtUtc: serverTimestamp(),
-      addedBySub,
+      addedAtUtc: existingData?.addedAtUtc || serverTimestamp(),
+      addedBySub: existingData?.addedBySub || addedBySub,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `admin_allowlist/${id}`);
