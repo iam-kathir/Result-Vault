@@ -463,12 +463,16 @@ export function StudentPortal({
       setSubmitErrorCode('VALIDATION_FAILED');
       setSubmitErrorMsg(`Fix ${validation.errors.length} validation item(s) highlighted above before submitting.`);
       const firstTargetId = !identityConfirmed
-        ? 'step-1'
-        : Object.keys(validation.subjectErrors).length > 0 || !humanValuesConfirmed
-          ? 'step-3'
-          : !gpaCheck.valid || !cgpaCheck.valid
-            ? 'step-4'
-            : 'step-5';
+        ? 'check-identity'
+        : !humanValuesConfirmed && subjects.some((s) => s.courseType === 'HUMAN_VALUES')
+          ? 'check-human-values'
+          : subjects.some((s) => s.courseType === 'OPTIONAL' && s.resultStatus === 'NOT_ATTENDED' && !s.explicitlyConfirmed)
+            ? 'check-optional-not-attended'
+            : Object.keys(validation.subjectErrors).length > 0
+              ? 'step-3'
+              : !gpaCheck.valid || !cgpaCheck.valid
+                ? 'step-4'
+                : 'check-final-consent';
       document.getElementById(firstTargetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -930,9 +934,15 @@ export function StudentPortal({
           </div>
         )}
 
-        <SpringCheckbox checked={identityConfirmed} onChange={setIdentityConfirmed}>
-          I confirm that the official name and register number above belong to me. (If a spelling fix is needed, request an admin roster update.)
-        </SpringCheckbox>
+        <div id="check-identity" className="scroll-mt-[136px]">
+          <SpringCheckbox
+            checked={identityConfirmed}
+            onChange={setIdentityConfirmed}
+            className={validationAttempted && !identityConfirmed ? 'rounded-xl px-2.5 bg-[var(--color-bad-soft)] border border-[var(--color-bad-border)]' : ''}
+          >
+            I confirm that the official name and register number above belong to me. (If a spelling fix is needed, request an admin roster update.)
+          </SpringCheckbox>
+        </div>
         {validationAttempted && !identityConfirmed && (
           <p className="text-xs text-[var(--color-bad)] font-medium">
             Confirm your canonical roster details to continue.
@@ -1374,8 +1384,12 @@ export function StudentPortal({
                         )}
 
                         {isHumanValues && (
-                          <div className="sm:col-span-2 flex items-end">
-                            <SpringCheckbox checked={humanValuesConfirmed} onChange={setHumanValuesConfirmed}>
+                          <div id="check-human-values" className="sm:col-span-2 flex items-end scroll-mt-[136px]">
+                            <SpringCheckbox
+                              checked={humanValuesConfirmed}
+                              onChange={setHumanValuesConfirmed}
+                              className={validationAttempted && !humanValuesConfirmed ? 'rounded-xl px-2.5 bg-[var(--color-bad-soft)] border border-[var(--color-bad-border)] w-full' : ''}
+                            >
                               <span className="text-xs">
                                 I verified my Human Values status ({row.resultStatus || 'unselected'}).
                               </span>
@@ -1384,12 +1398,13 @@ export function StudentPortal({
                         )}
 
                         {isOptional && row.resultStatus === 'NOT_ATTENDED' && (
-                          <div className="sm:col-span-2 flex items-end">
+                          <div id="check-optional-not-attended" className="sm:col-span-2 flex items-end scroll-mt-[136px]">
                             <SpringCheckbox
                               checked={row.explicitlyConfirmed}
                               onChange={(checked) =>
                                 updateSubject(row.courseCode, { explicitlyConfirmed: checked })
                               }
+                              className={validationAttempted && !row.explicitlyConfirmed ? 'rounded-xl px-2.5 bg-[var(--color-bad-soft)] border border-[var(--color-bad-border)] w-full' : ''}
                             >
                               <span className="text-xs">
                                 Modern Data to AI Ecosystem is not listed on my marksheet.
@@ -1638,7 +1653,7 @@ export function StudentPortal({
               </AnimatePresence>
             </div>
 
-            <div className="space-y-2">
+            <div id="check-final-consent" className="space-y-2 scroll-mt-[136px]">
               <SpringCheckbox
                 checked={finalChecklistConfirmed}
                 onChange={setFinalChecklistConfirmed}
@@ -1659,13 +1674,13 @@ export function StudentPortal({
             {(() => {
               const missingPrechecks: Array<{ stepId: string; label: string }> = [];
               if (!identityConfirmed) {
-                missingPrechecks.push({ stepId: 'step-1', label: '01. Confirm your identity checkbox is unchecked' });
+                missingPrechecks.push({ stepId: 'check-identity', label: '01. Confirm your identity checkbox is unchecked' });
               }
               if (subjects.some((s) => s.courseType === 'HUMAN_VALUES') && !humanValuesConfirmed) {
-                missingPrechecks.push({ stepId: 'step-3', label: '03. Human Values verification checkbox is unchecked' });
+                missingPrechecks.push({ stepId: 'check-human-values', label: '03. Human Values verification checkbox is unchecked' });
               }
               if (subjects.some((s) => s.courseType === 'OPTIONAL' && s.resultStatus === 'NOT_ATTENDED' && !s.explicitlyConfirmed)) {
-                missingPrechecks.push({ stepId: 'step-3', label: '03. Optional course Not Attended checkbox is unchecked' });
+                missingPrechecks.push({ stepId: 'check-optional-not-attended', label: '03. Optional course Not Attended checkbox is unchecked' });
               }
               const errSubjCount = Object.keys(validation.subjectErrors).length;
               if (errSubjCount > 0) {
