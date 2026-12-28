@@ -453,3 +453,144 @@ export function exportFullWorkbookXlsx(params: ExportDataset, includeSynthetic =
   const stamp = new Date().toISOString().slice(0, 10);
   XLSX.writeFile(wb, `Academic_Results_Workbook_${stamp}${includeSynthetic ? '_with_synthetic' : ''}.xlsx`);
 }
+
+export interface CustomExportColumnGroups {
+  identity: boolean;
+  statusAndMeta: boolean;
+  gpa: boolean;
+  reviewFlags: boolean;
+  subjects: boolean;
+}
+
+export interface CustomExportOptions {
+  format: 'csv' | 'xlsx';
+  scopeLabel: string;
+  columns: CustomExportColumnGroups;
+  includeSynthetic: boolean;
+  rows: DerivedFinalResultRow[];
+  subjectMaster: SubjectMasterRecord[];
+}
+
+export function buildCustomResultsTable(
+  rows: DerivedFinalResultRow[],
+  subjectMaster: SubjectMasterRecord[],
+  columns: CustomExportColumnGroups,
+  includeSynthetic: boolean
+): { headers: string[]; rows: string[][] } {
+  const cleanRows = includeSynthetic ? rows : rows.filter((d) => !d.roster.isSyntheticSample);
+  const activeSubjects = subjectMaster.filter((s) => s.activeForCollection);
+
+  const headers: string[] = [];
+  if (columns.identity) {
+    headers.push('Register_Number_Text', 'Official_Name', 'College_Email_Lowercase');
+  }
+  if (columns.statusAndMeta) {
+    headers.push('Semester', 'Submission_Status', 'Revision_No', 'Submission_Type', 'Committed_At_IST', 'Google_Linked');
+  }
+  if (columns.gpa) {
+    headers.push('Semester_GPA', 'Cumulative_CGPA');
+  }
+  if (columns.reviewFlags) {
+    headers.push('Has_Corrected_Fields', 'Has_Low_Confidence_Fields', 'Has_Unmatched_Courses', 'Has_U_Grade');
+  }
+  if (columns.subjects) {
+    headers.push(
+      ...activeSubjects.flatMap((s) => [
+        `${s.courseCode}_Status`,
+        `${s.courseCode}_Grade`,
+        `${s.courseCode}_GP`,
+      ])
+    );
+  }
+
+  const outRows = cleanRows.map((d) => {
+    const line: string[] = [];
+    if (columns.identity) {
+      line.push(d.roster.registerNumberText, d.roster.officialName, d.roster.collegeEmailLowercase);
+    }
+    if (columns.statusAndMeta) {
+      line.push(
+        d.summary?.semester || d.semester || '',
+        d.submissionStateLabel,
+        d.latest ? String(d.latest.revisionNo) : '',
+        d.latest?.submissionType || '',
+        d.latest?.committedAtUtc ? formatUtcInTimezone(d.latest.committedAtUtc) : '',
+        d.roster.googleSub ? 'LINKED' : 'UNLINKED'
+      );
+    }
+    if (columns.gpa) {
+      line.push(d.summary?.semesterIiiGpa || '', d.summary?.cgpaUpToSemesterIii || '');
+    }
+    if (columns.reviewFlags) {
+      line.push(
+        d.hasCorrectedFields ? 'TRUE' : 'FALSE',
+        d.hasLowConfidenceFields ? 'TRUE' : 'FALSE',
+        d.hasUnmatchedCourses ? 'TRUE' : 'FALSE',
+        d.hasUGrade ? 'TRUE' : 'FALSE'
+      );
+    }
+    if (columns.subjects) {
+      const byCode = new Map(d.subjects.map((s) => [s.courseCode, s]));
+      for (const m of activeSubjects) {
+        const r = byCode.get(m.courseCode);
+        if (!r) {
+          line.push('', '', '');
+        } else {
+          line.push(
+            r.officialStatusCode ? `${r.resultStatus} (${r.officialStatusCode})` : r.resultStatus,
+            r.verifiedGrade,
+            r.verifiedGradePoint
+          );
+        }
+      }
+    }
+    return line;
+  });
+
+  return { headers, rows: outRows };
+}
+
+export function exportCustomDataset(opts: CustomExportOptions): { rowCount: number; colCount: number } {
+  const { headers, rows } = buildCustomResultsTable(
+    opts.rows,
+    opts.subjectMaster,
+    opts.columns,
+    opts.includeSynthetic
+  );
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safeScope = opts.scopeLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const synthSuffix = opts.includeSynthetic ? '_with_synthetic' : '';
+
+  if (opts.format === 'csv') {
+    downloadCsv(`Custom_Results_${safeScope}_${stamp}${synthSuffix}.csv`, headers, rows);
+  } else {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, buildTextSheet(headers, rows), 'Custom_Results');
+    XLSX.writeFile(wb, `Custom_Results_${safeScope}_${stamp}${synthSuffix}.xlsx`);
+  }
+  return { rowCount: rows.length, colCount: headers.length };
+}
+
+export function exportPendingStudentsCsv(
+  pending: Array<{
+    registerNumberText: string;
+    officialName: string;
+    email: string;
+    status: string;
+    semester: string;
+  }>,
+  semesterLabel: string
+): void {
+  const headers = ['Register_Number_Text', 'Official_Name', 'College_Email_Lowercase', 'Semester', 'Sign_In_Status'];
+  const rows = pending.map((p) => [
+    p.registerNumberText,
+    p.officialName,
+    p.email,
+    p.semester,
+    p.status === 'LINKED_NOT_SUBMITTED' ? 'Linked (Not Submitted)' : 'Never Signed In',
+  ]);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safeSem = semesterLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  downloadCsv(`Pending_Students_${safeSem}_${stamp}.csv`, headers, rows);
+}
+

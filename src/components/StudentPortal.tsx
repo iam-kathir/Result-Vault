@@ -10,12 +10,15 @@ import {
   FileText,
   FlaskConical,
   Loader2,
+  Megaphone,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
   Trash2,
+  Trophy,
+  X,
 } from 'lucide-react';
 import {
   DRAFT_NOTICE_SECTIONS,
@@ -42,9 +45,10 @@ import {
   formatUtcInTimezone,
   generateUuid,
   identityStringsMatch,
-  parseAcademicDecimal,
+  parseAcademicSummaryValue,
   validateFullSubmission,
 } from '../lib/validation';
+import { getReleasedRankForStudent } from '../lib/rankService';
 import {
   ConfigRecord,
   EditableSubjectRow,
@@ -95,6 +99,26 @@ export function StudentPortal({
   const provisionalFlag = gates.provisionalResultFlag;
   const commonPrefixVerified = gates.commonPrefixVerified;
   const deadlineDate = gates.deadlineDate;
+
+  const announcementText = useMemo(
+    () => (configs.find((c) => c.key === 'CLASS_ANNOUNCEMENT')?.value || '').trim(),
+    [configs]
+  );
+  const announcementLevel = useMemo(() => {
+    const raw = (configs.find((c) => c.key === 'CLASS_ANNOUNCEMENT_LEVEL')?.value || 'OFF').trim().toUpperCase();
+    return raw === 'INFO' || raw === 'WARN' || raw === 'URGENT' ? raw : 'OFF';
+  }, [configs]);
+  const [dismissedAnnouncement, setDismissedAnnouncement] = useState<string>(() => {
+    try {
+      return window.sessionStorage.getItem('result_vault_dismissed_announcement') || '';
+    } catch {
+      return '';
+    }
+  });
+  const showAnnouncement =
+    announcementLevel !== 'OFF' &&
+    announcementText.length > 0 &&
+    dismissedAnnouncement !== announcementText;
 
   const getSubjectsForSemester = (sem: SemesterCode) => {
     const filtered = subjectMaster.filter(
@@ -436,8 +460,13 @@ export function StudentPortal({
     ]
   );
 
-  const gpaCheck = useMemo(() => parseAcademicDecimal(semesterIiiGpa), [semesterIiiGpa]);
-  const cgpaCheck = useMemo(() => parseAcademicDecimal(cgpaUpToSemesterIii), [cgpaUpToSemesterIii]);
+  const gpaCheck = useMemo(() => parseAcademicSummaryValue(semesterIiiGpa), [semesterIiiGpa]);
+  const cgpaCheck = useMemo(() => parseAcademicSummaryValue(cgpaUpToSemesterIii), [cgpaUpToSemesterIii]);
+
+  const personalRank = useMemo(
+    () => getReleasedRankForStudent(configs, roster.registerNumberText),
+    [configs, roster.registerNumberText]
+  );
 
   const feedbackEvaluation = useMemo(() => {
     if (!gpaReviewedForFeedback && submitState !== 'committed') return null;
@@ -500,8 +529,8 @@ export function StudentPortal({
           gpaConfidence: extractedMeta?.extractedGpaConfidence || '',
         },
         semester: selectedSemester,
-        semesterIiiGpa,
-        cgpaUpToSemesterIii,
+        semesterIiiGpa: gpaCheck.normalized,
+        cgpaUpToSemesterIii: cgpaCheck.normalized,
         consentVersion: activeConsentVersion,
         provisionalResultFlag: provisionalFlag,
       });
@@ -735,6 +764,58 @@ export function StudentPortal({
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 sm:px-6 pt-6 sm:pt-8 pb-32 lg:pb-12 space-y-6">
+      {/* Live Class Announcement Banner (managed in Admin Config) */}
+      <AnimatePresence>
+        {showAnnouncement && (
+          <motion.div
+            key={`announce-${announcementLevel}-${announcementText.slice(0, 24)}`}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.25, ease: LUXURY_EASE }}
+            role={announcementLevel === 'URGENT' ? 'alert' : 'status'}
+            className={`rounded-2xl border px-4 py-3.5 sm:px-5 flex items-start justify-between gap-3 ${
+              announcementLevel === 'URGENT'
+                ? 'border-[var(--color-bad-border)] bg-[var(--color-bad-soft)] text-[var(--color-bad)]'
+                : announcementLevel === 'WARN'
+                  ? 'border-[var(--color-warn-border)] bg-[var(--color-warn-soft)] text-[var(--color-warn)]'
+                  : 'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Megaphone className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-[11px] font-mono font-semibold uppercase tracking-[0.1em]">
+                  {announcementLevel === 'URGENT'
+                    ? 'Urgent Class Notice'
+                    : announcementLevel === 'WARN'
+                      ? 'Important Update'
+                      : 'Class Announcement'}
+                </p>
+                <p className="text-sm text-[var(--color-ink)] leading-relaxed break-words">
+                  {announcementText}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDismissedAnnouncement(announcementText);
+                try {
+                  window.sessionStorage.setItem('result_vault_dismissed_announcement', announcementText);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              aria-label="Dismiss announcement"
+              className="p-1.5 rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-white/5 cursor-pointer shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Panoramic Winter Banner Header (Locked to Admin Active Semester) */}
       <div className="relative overflow-hidden rounded-3xl border border-[var(--color-accent-border)] bg-gradient-to-r from-[#0a2118] to-[#050e0b] px-6 py-7 sm:px-8 sm:py-8">
         <img
@@ -773,6 +854,90 @@ export function StudentPortal({
           </div>
         </div>
       </div>
+
+      {/* Released Personal Class Standing Card (privacy-safe: only this student's own rank + class aggregates) */}
+      <AnimatePresence>
+        {personalRank.released && (personalRank.gpa || personalRank.cgpa) && (
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.32, ease: LUXURY_EASE }}
+            className="luxury-card rounded-2xl p-5 sm:p-6 border-[var(--color-accent-border)] space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Trophy className="h-5 w-5 text-[var(--color-accent)] shrink-0" />
+                <div>
+                  <h2 className="font-display text-xl font-semibold text-[var(--color-ink)]">
+                    Your class standing
+                  </h2>
+                  <p className="text-xs text-[var(--color-ink-secondary)]">
+                    Private view for {roster.officialName} — classmates&apos; individual scores stay hidden.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--color-accent)]">
+                Semester {personalRank.semester} released
+              </span>
+            </div>
+
+            <div className={`grid grid-cols-1 ${personalRank.gpa && personalRank.cgpa ? 'sm:grid-cols-2' : ''} gap-4`}>
+              {personalRank.gpa && (
+                <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-canvas)]/75 p-4 space-y-2">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--color-ink-muted)]">
+                    Semester {personalRank.semester} GPA Rank
+                  </p>
+                  {personalRank.gpa.rank !== null ? (
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="font-display text-4xl font-semibold text-[var(--color-accent)] tabular-nums">
+                        #{personalRank.gpa.rank}
+                      </span>
+                      <span className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums">
+                        of {personalRank.gpa.totalRanked} ranked
+                        {personalRank.gpa.isTied ? ' (tied)' : ''}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-sm font-medium text-[var(--color-warn)]">
+                      Unranked — awaiting official GPA
+                    </p>
+                  )}
+                  <p className="text-xs font-mono text-[var(--color-ink-muted)] tabular-nums">
+                    Class Top {personalRank.gpa.topScore} · Class Avg {personalRank.gpa.avgScore}
+                  </p>
+                </div>
+              )}
+
+              {personalRank.cgpa && (
+                <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-canvas)]/75 p-4 space-y-2">
+                  <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--color-ink-muted)]">
+                    Overall CGPA Rank
+                  </p>
+                  {personalRank.cgpa.rank !== null ? (
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="font-display text-4xl font-semibold text-[var(--color-accent)] tabular-nums">
+                        #{personalRank.cgpa.rank}
+                      </span>
+                      <span className="font-mono text-xs text-[var(--color-ink-secondary)] tabular-nums">
+                        of {personalRank.cgpa.totalRanked} ranked
+                        {personalRank.cgpa.isTied ? ' (tied)' : ''}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-sm font-medium text-[var(--color-warn)]">
+                      Unranked — awaiting official CGPA
+                    </p>
+                  )}
+                  <p className="text-xs font-mono text-[var(--color-ink-muted)] tabular-nums">
+                    Class Top {personalRank.cgpa.topScore} · Class Avg {personalRank.cgpa.avgScore}
+                  </p>
+                </div>
+              )}
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {/* Semester-scoped animated workspace */}
       <AnimatePresence mode="wait">
@@ -1555,8 +1720,8 @@ export function StudentPortal({
                 <input
                   id="sem-gpa"
                   type="text"
-                  inputMode="decimal"
-                  placeholder="0.00 to 10.00"
+                  inputMode="text"
+                  placeholder="0.00–10.00 or NA / NR / PENDING"
                   value={semesterIiiGpa}
                   onChange={(e) => {
                     setSemesterIiiGpa(e.target.value);
@@ -1565,7 +1730,7 @@ export function StudentPortal({
                   className="w-full min-h-[46px] rounded-xl border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-3.5 text-base font-mono tabular-nums text-[var(--color-ink)]"
                 />
                 <p className="text-xs text-[var(--color-ink-muted)]">
-                  Exact decimal value printed on your marksheet (0.00–10.00).
+                  Enter 0.00–10.00, or type NA, NR, or PENDING if previous revaluation results are not announced yet.
                 </p>
                 {(validationAttempted || semesterIiiGpa.trim() !== '') && !gpaCheck.valid && (
                   <p className="text-xs font-medium text-[var(--color-bad)]">{gpaCheck.error}</p>
@@ -1579,14 +1744,14 @@ export function StudentPortal({
                 <input
                   id="manual-cgpa"
                   type="text"
-                  inputMode="decimal"
-                  placeholder="Enter manually (0.00 to 10.00)"
+                  inputMode="text"
+                  placeholder="0.00–10.00 or NA / NR / PENDING"
                   value={cgpaUpToSemesterIii}
                   onChange={(e) => setCgpaUpToSemesterIii(e.target.value)}
                   className="w-full min-h-[46px] rounded-xl border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-3.5 text-base font-mono tabular-nums text-[var(--color-ink)]"
                 />
                 <p className="text-xs text-[var(--color-ink-muted)]">
-                  If not printed on your provisional marksheet, enter manually from official college records. Never auto-calculated.
+                  Enter 0.00–10.00 from official records, or type NA, NR, or PENDING if awaiting revaluation. Never auto-calculated.
                 </p>
                 {(validationAttempted || cgpaUpToSemesterIii.trim() !== '') && !cgpaCheck.valid && (
                   <p className="text-xs font-medium text-[var(--color-bad)]">{cgpaCheck.error}</p>

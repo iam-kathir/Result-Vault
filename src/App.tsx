@@ -26,6 +26,7 @@ import {
   resolveUserAccess,
 } from './lib/firestoreService';
 import { clearSheetsAccessToken } from './lib/googleSheetsSync';
+import { clearGmailAccessToken } from './lib/gmailReminderService';
 import {
   getHolidaySoundTheme,
   HOLIDAY_SOUND_THEME_LABELS,
@@ -217,6 +218,7 @@ function PortalShell() {
   const handleSignOut = async () => {
     authRequestIdRef.current += 1;
     clearSheetsAccessToken();
+    clearGmailAccessToken();
     await signOut(auth);
     setResolving(false);
     setAccess(null);

@@ -232,6 +232,64 @@ export function parseAcademicDecimal(raw: string): {
   return { valid: true, value: num };
 }
 
+export const PENDING_ACADEMIC_MARKERS = ['NA', 'NR', 'PENDING'] as const;
+export type PendingAcademicMarker = (typeof PENDING_ACADEMIC_MARKERS)[number];
+
+export function isPendingAcademicMarker(raw: string | null | undefined): raw is PendingAcademicMarker {
+  if (!raw) return false;
+  const upper = raw.trim().toUpperCase();
+  return (PENDING_ACADEMIC_MARKERS as readonly string[]).includes(upper);
+}
+
+/**
+ * Validates Semester GPA and CGPA summary values.
+ * Accepts either a strict decimal between 0.00 and 10.00 OR an explicit pending marker
+ * (NA, NR, PENDING) for students whose earlier revaluation results are not announced yet.
+ */
+export function parseAcademicSummaryValue(raw: string): {
+  valid: boolean;
+  value: number | null;
+  isPendingMarker: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      value: null,
+      isPendingMarker: false,
+      normalized: '',
+      error: 'Enter 0.00–10.00, or type NA, NR, or PENDING if awaiting results.',
+    };
+  }
+  const upper = trimmed.toUpperCase();
+  if ((PENDING_ACADEMIC_MARKERS as readonly string[]).includes(upper)) {
+    return {
+      valid: true,
+      value: null,
+      isPendingMarker: true,
+      normalized: upper,
+    };
+  }
+  const numCheck = parseAcademicDecimal(trimmed);
+  if (!numCheck.valid) {
+    return {
+      valid: false,
+      value: null,
+      isPendingMarker: false,
+      normalized: trimmed,
+      error: 'Enter 0.00–10.00, or type NA, NR, or PENDING if revaluation results are not announced yet.',
+    };
+  }
+  return {
+    valid: true,
+    value: numCheck.value,
+    isPendingMarker: false,
+    normalized: trimmed,
+  };
+}
+
 /**
  * Safely compares register numbers as exact strings — never parses as Number/parseInt.
  */
@@ -387,7 +445,7 @@ export function validateFullSubmission(params: {
     }
   }
 
-  const gpaCheck = parseAcademicDecimal(params.semesterIiiGpa);
+  const gpaCheck = parseAcademicSummaryValue(params.semesterIiiGpa);
   if (!gpaCheck.valid) {
     errors.push({
       field: 'semesterIiiGpa',
@@ -395,11 +453,11 @@ export function validateFullSubmission(params: {
     });
   }
 
-  const cgpaCheck = parseAcademicDecimal(params.cgpaUpToSemesterIii);
+  const cgpaCheck = parseAcademicSummaryValue(params.cgpaUpToSemesterIii);
   if (!cgpaCheck.valid) {
     errors.push({
       field: 'cgpaUpToSemesterIii',
-      message: `Cumulative CGPA (not printed on provisional sheet): ${cgpaCheck.error}`,
+      message: `Cumulative CGPA: ${cgpaCheck.error}`,
     });
   }
 
@@ -449,11 +507,23 @@ export function evaluateGpaFeedback(
   }>,
   officialName: string
 ): FeedbackEvaluation | null {
-  const parsed = parseAcademicDecimal(verifiedGpaRaw);
-  if (!parsed.valid || parsed.value === null) return null;
+  const summaryCheck = parseAcademicSummaryValue(verifiedGpaRaw);
+  if (!summaryCheck.valid) return null;
 
-  const gpa = parsed.value;
   const firstName = officialName.trim().split(/\s+/)[0] || '';
+
+  if (summaryCheck.isPendingMarker) {
+    return {
+      heading: firstName ? `Awaiting your official result, ${firstName}` : 'Awaiting official result',
+      message: `Your GPA is safely recorded as ${summaryCheck.normalized} while earlier revaluation results are pending. You can submit a new revision anytime once the university announces the final score. Wishing you a peaceful holiday season.`,
+      isUSupport: false,
+      nonGradeNote: null,
+      passedAllNotice: null,
+      bandLabel: `GPA status: ${summaryCheck.normalized}`,
+    };
+  }
+
+  const gpa = summaryCheck.value!;
 
   const uSubjects = subjects.filter(
     (s) =>

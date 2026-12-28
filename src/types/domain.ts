@@ -147,6 +147,7 @@ export interface OcrAuditRecord {
 }
 
 export interface UnmatchedCourseRecord {
+  docId?: string;
   submissionId: string;
   registerNumberText: string;
   studentUid: string;

@@ -1465,7 +1465,10 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardBundle> {
     const results = resultsDocs.map((d) => d.data() as SubjectResultRecord);
     const summaries = summariesDocs.map((d) => d.data() as SemesterSummaryRecord);
     const audits = auditsDocs.map((d) => d.data() as OcrAuditRecord);
-    const unmatched = unmatchedDocs.map((d) => d.data() as UnmatchedCourseRecord);
+    const unmatched = unmatchedDocs.map((d) => ({
+      ...(d.data() as UnmatchedCourseRecord),
+      docId: d.id,
+    }));
     const corrections: AdminCorrectionRecord[] = correctionsDocs.map((d) => {
       const data = d.data();
       return {
@@ -2319,6 +2322,237 @@ export async function createAdminCorrectionRevision(params: {
         fieldKey,
         previousValue: String(previousValue).slice(0, 300),
         correctedValue: correctedValue.trim().slice(0, 300),
+        reason: trimmedReason.slice(0, 500),
+        adminGoogleSub: adminUser.uid,
+        adminEmail: normalizedAdminEmail,
+        createdAtUtc: serverTimestamp(),
+        writeState: 'READY',
+      });
+    });
+
+    return {
+      status: 'COMMITTED',
+      submissionId: newSubId,
+      revisionNo: nextRev,
+      committedAtUtc: new Date(),
+      replayed: false,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'admin_corrections');
+  }
+}
+
+export interface AdminEditableSubjectInput {
+  courseCode: string;
+  courseNameSnapshot: string;
+  resultStatus: SubjectResultRecord['resultStatus'];
+  officialStatusCode: string;
+  verifiedGrade: string;
+  verifiedGradePoint: string;
+  ocrGrade?: string;
+  ocrGradePoint?: string;
+  extractionMethod?: SubjectResultRecord['extractionMethod'];
+  reviewState?: SubjectResultRecord['reviewState'];
+}
+
+/**
+ * Full per-student, per-subject Edit / Add / Delete (including duplicate cleanup).
+ * Never mutates historical snapshots in place — commits a brand-new immutable
+ * ADMIN_CORRECTION revision containing only the kept/edited/added subjects, with
+ * a complete audit summary logged in admin_corrections.
+ */
+export async function createAdminMultiSubjectRevision(params: {
+  row: DerivedFinalResultRow;
+  nextGpa: string;
+  nextCgpa: string;
+  nextSubjects: AdminEditableSubjectInput[];
+  changeSummary: string;
+  previousSummary: string;
+  reason: string;
+  adminUser: User;
+}): Promise<SubmissionCommitReceipt> {
+  const { row, nextGpa, nextCgpa, nextSubjects, changeSummary, previousSummary, reason, adminUser } = params;
+  const trimmedReason = reason.trim();
+  const normalizedAdminEmail = (adminUser.email || '').trim().toLowerCase();
+
+  if (!row.latest || !row.summary) {
+    throw new Error('Student has no committed submission to edit.');
+  }
+  if (trimmedReason.length < 4) {
+    throw new Error('Enter a clear reason for this correction (at least 4 characters).');
+  }
+  if (!nextGpa.trim() || !nextCgpa.trim()) {
+    throw new Error('Semester GPA and Cumulative CGPA are required.');
+  }
+
+  // Deduplicate normalized codes strictly so Firestore doc IDs never collide inside the revision
+  const seenCodes = new Set<string>();
+  const sanitizedSubjects: SubjectResultRecord[] = [];
+  for (const s of nextSubjects) {
+    const code = s.courseCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-Z0-9]{2,24}$/.test(code)) {
+      throw new Error(`Invalid course code "${s.courseCode}". Use 2–24 letters or digits.`);
+    }
+    if (seenCodes.has(code)) {
+      throw new Error(`Duplicate course code "${code}" still exists in the draft. Remove or rename the duplicate before saving.`);
+    }
+    seenCodes.add(code);
+    const grade = s.verifiedGrade.trim().toUpperCase().slice(0, 8);
+    if (grade && !APPROVED_GRADES.includes(grade as (typeof APPROVED_GRADES)[number])) {
+      throw new Error(`Invalid grade "${grade}" on ${code}. Allowed: ${APPROVED_GRADES.join(', ')}.`);
+    }
+    sanitizedSubjects.push({
+      submissionId: '',
+      registerNumberText: row.roster.registerNumberText,
+      studentUid: row.latest.studentUid,
+      courseCode: code,
+      courseNameSnapshot: (s.courseNameSnapshot.trim() || code).slice(0, 160),
+      resultStatus: s.resultStatus,
+      officialStatusCode: s.officialStatusCode.trim().toUpperCase().slice(0, 24),
+      verifiedGrade: grade,
+      verifiedGradePoint: s.verifiedGradePoint.trim().slice(0, 16),
+      ocrGrade: (s.ocrGrade || '').slice(0, 24),
+      ocrGradePoint: (s.ocrGradePoint || '').slice(0, 24),
+      extractionMethod: s.extractionMethod || 'MANUAL',
+      reviewState: s.reviewState || 'CORRECTED',
+      writeState: 'STAGED',
+    });
+  }
+
+  const newSubId = generateUuid();
+  const correctionId = generateUuid();
+  const oldSub = row.latest;
+  const nextRev = oldSub.revisionNo + 1;
+
+  const payloadSha256 = await computeCanonicalPayloadSha256({
+    correctionId,
+    oldSubId: oldSub.submissionId,
+    fieldKey: 'SUBJECT_SET_EDIT',
+    previousSummary,
+    changeSummary,
+    nextGpa: nextGpa.trim(),
+    nextCgpa: nextCgpa.trim(),
+    subjects: sanitizedSubjects,
+  });
+
+  try {
+    const sem: SemesterCode =
+      row.summary?.semester || row.semester || oldSub.semester || DEFAULT_ACTIVE_SEMESTER;
+    const slotRef = doc(
+      db,
+      'roster',
+      row.roster.registerNumberText,
+      'revision_slots',
+      `${row.roster.registerNumberText}__s${sem}__r${nextRev}`
+    );
+    const historyRef = doc(db, 'submission_history', newSubId);
+    const isSynth = Boolean(oldSub.isSyntheticSample);
+
+    const preSlotSnap = await getDoc(slotRef);
+    if (preSlotSnap.exists()) {
+      throw new Error('Another revision was committed concurrently. Refresh and try again.');
+    }
+
+    await setDoc(historyRef, {
+      submissionId: newSubId,
+      registerNumberText: row.roster.registerNumberText,
+      studentUid: oldSub.studentUid,
+      verifiedEmail: oldSub.verifiedEmail,
+      revisionNo: nextRev,
+      submissionType: 'ADMIN_CORRECTION',
+      supersedesSubmissionId: oldSub.submissionId,
+      submissionState: 'PENDING',
+      payloadSha256,
+      createdAtUtc: serverTimestamp(),
+      schemaVersion: SCHEMA_VERSION,
+      provisionalResultFlag: oldSub.provisionalResultFlag,
+      semester: sem,
+      ...(isSynth ? { isSyntheticSample: true } : {}),
+    });
+
+    const stagedWrites: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [
+      {
+        ref: doc(db, 'semester_summary', newSubId),
+        data: {
+          submissionId: newSubId,
+          registerNumberText: row.roster.registerNumberText,
+          studentUid: oldSub.studentUid,
+          semester: sem,
+          semesterIiiGpa: nextGpa.trim().slice(0, 16),
+          cgpaUpToSemesterIii: nextCgpa.trim().slice(0, 16),
+          finalConfirmation: true,
+          writeState: 'STAGED',
+          ...(isSynth ? { isSyntheticSample: true } : {}),
+        },
+      },
+      {
+        ref: doc(db, 'consent_records', newSubId),
+        data: {
+          submissionId: newSubId,
+          registerNumberText: row.roster.registerNumberText,
+          studentUid: oldSub.studentUid,
+          noticeVersion: 'ADMIN_CORRECTION',
+          accepted: true,
+          acceptedAtUtc: serverTimestamp(),
+          writeState: 'STAGED',
+          ...(isSynth ? { isSyntheticSample: true } : {}),
+        },
+      },
+      ...sanitizedSubjects.map((s) => ({
+        ref: doc(db, 'subject_results', `${newSubId}__${s.courseCode}`),
+        data: {
+          ...s,
+          submissionId: newSubId,
+          writeState: 'STAGED',
+          ...(isSynth ? { isSyntheticSample: true } : {}),
+        },
+      })),
+    ];
+
+    const BATCH_SIZE = 2;
+    const chunkedBatches: Promise<void>[] = [];
+    for (let i = 0; i < stagedWrites.length; i += BATCH_SIZE) {
+      const batch = writeBatch(db);
+      for (const item of stagedWrites.slice(i, i + BATCH_SIZE)) {
+        batch.set(item.ref, item.data);
+      }
+      chunkedBatches.push(batch.commit());
+    }
+    await Promise.all(chunkedBatches);
+
+    await runTransaction(db, async (tx) => {
+      const slotSnap = await tx.get(slotRef);
+      if (slotSnap.exists()) {
+        throw new Error('Another revision was committed concurrently. Refresh and try again.');
+      }
+
+      tx.set(slotRef, {
+        submissionId: newSubId,
+        registerNumberText: row.roster.registerNumberText,
+        studentUid: oldSub.studentUid,
+        revisionNo: nextRev,
+        semester: sem,
+        committedAtUtc: serverTimestamp(),
+        ...(isSynth ? { isSyntheticSample: true } : {}),
+      });
+
+      tx.update(historyRef, {
+        submissionState: 'COMMITTED',
+        committedAtUtc: serverTimestamp(),
+      });
+
+      for (const item of stagedWrites) {
+        tx.update(item.ref, { writeState: 'READY' });
+      }
+
+      tx.set(doc(db, 'admin_corrections', correctionId), {
+        correctionId,
+        oldSubmissionId: oldSub.submissionId,
+        newSubmissionId: newSubId,
+        registerNumberText: row.roster.registerNumberText,
+        fieldKey: 'SUBJECT_SET_EDIT',
+        previousValue: (previousSummary || 'Prior subject set').slice(0, 300),
+        correctedValue: (changeSummary || 'Updated subject set').slice(0, 300),
         reason: trimmedReason.slice(0, 500),
         adminGoogleSub: adminUser.uid,
         adminEmail: normalizedAdminEmail,

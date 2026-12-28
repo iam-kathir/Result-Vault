@@ -3,20 +3,39 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { User } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import {
+  Activity,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  BarChart3,
+  Bookmark,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  Clock,
+  Copy,
   Database,
   Download,
   ExternalLink,
   FileSpreadsheet,
+  GitCompare,
   History,
   Loader2,
+  Megaphone,
+  Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
+  StickyNote,
   Trash2,
+  Trophy,
   UploadCloud,
   Users,
   X,
@@ -71,6 +90,7 @@ import {
   evaluateLaunchGates,
   formatUtcInTimezone,
   parseAcademicDecimal,
+  parseAcademicSummaryValue,
 } from '../lib/validation';
 import {
   AdminRole,
@@ -80,9 +100,43 @@ import {
   SubjectMasterRecord,
 } from '../types/domain';
 import { AnimatedSwitch, LUXURY_EASE, LUXURY_SPRING, SlidingTabs, StaggerGroup, StaggerItem } from './MotionPrimitives';
+import {
+  computeClassAnalytics,
+  computePendingStudents,
+  computeRevisionDiff,
+  copyTextToClipboard,
+  getGpaBandLabel,
+  matchesGpaBand,
+} from '../lib/adminAnalytics';
+import { AdminAnalyticsTab } from './admin/AdminAnalyticsTab';
+import { AdminPendingTab } from './admin/AdminPendingTab';
+import { AdminRanksTab } from './admin/AdminRanksTab';
+import { AdminReviewQueueTab } from './admin/AdminReviewQueueTab';
+import { AdminDataHealthTab } from './admin/AdminDataHealthTab';
+import { StudentSubjectEditor } from './admin/StudentSubjectEditor';
+import { CustomExportModal } from './admin/CustomExportModal';
+import { PrintableReportModal, PrintableReportTarget } from './admin/PrintableReportModal';
+import {
+  computeCrossSemesterProgress,
+  computeDataHealthIssues,
+  computeSubjectAnalytics,
+  DataHealthIssue,
+  localInputValueToUtcIso,
+  utcIsoToLocalInputValue,
+} from '../lib/adminInsights';
+import {
+  loadSavedFilterViews,
+  loadStudentNotesMap,
+  saveCustomFilterViews,
+  SavedFilterView,
+  saveStudentNotesMap,
+  StudentAdminNote,
+} from '../lib/adminLocalStore';
 
-type AdminTab = 'results' | 'roster' | 'config' | 'audit';
+type AdminTab = 'analytics' | 'pending' | 'ranks' | 'review' | 'health' | 'results' | 'roster' | 'config' | 'audit';
 type ResultFilter = 'all' | 'submitted' | 'not_submitted' | 'flagged' | 'u_grade';
+type SortKey = 'reg' | 'name' | 'gpa' | 'cgpa' | 'rev' | 'updated';
+type SortDir = 'asc' | 'desc';
 
 interface Props {
   user: User;
@@ -109,12 +163,50 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
   const [lastSheetsSync, setLastSheetsSync] = useState<SheetsSyncResult | null>(null);
   const [newSheetTitle, setNewSheetTitle] = useState<string>('Academic Provisional Results');
 
-  // Filters
+  // Filters & sorting
   const [semesterFilter, setSemesterFilter] = useState<SemesterCode | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filter, setFilter] = useState<ResultFilter>('all');
+  const [gpaBandFilter, setGpaBandFilter] = useState<string>('all');
+  const [linkFilter, setLinkFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
+  const [revisedOnly, setRevisedOnly] = useState<boolean>(false);
+  const [sortKey, setSortKey] = useState<SortKey>('reg');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
   const [selectedRowRef, setSelectedRowRef] = useState<{ reg: string; semester?: SemesterCode } | null>(null);
   const [inspectedSubmissionId, setInspectedSubmissionId] = useState<string | null>(null);
+  const [drawerMode, setDrawerMode] = useState<'details' | 'subjects' | 'diff'>('details');
+  const [diffBaseId, setDiffBaseId] = useState<string>('');
+  const [diffTargetId, setDiffTargetId] = useState<string>('');
+  const [diffChangedOnly, setDiffChangedOnly] = useState<boolean>(false);
+  const [drawerEmailCopied, setDrawerEmailCopied] = useState<boolean>(false);
+
+  // Saved filter views & private local admin notes
+  const [savedViews, setSavedViews] = useState<SavedFilterView[]>(() => loadSavedFilterViews());
+  const [showSaveViewInput, setShowSaveViewInput] = useState<boolean>(false);
+  const [newViewName, setNewViewName] = useState<string>('');
+  const [notesMap, setNotesMap] = useState<Record<string, StudentAdminNote>>(() => loadStudentNotesMap());
+
+  // Modals: Custom Export & Printable Reports
+  const [showCustomExportModal, setShowCustomExportModal] = useState<boolean>(false);
+  const [printTarget, setPrintTarget] = useState<PrintableReportTarget | null>(null);
+
+  // Inline editing state (Roster & Subjects)
+  const [editingRosterReg, setEditingRosterReg] = useState<string | null>(null);
+  const [rosterDraft, setRosterDraft] = useState<{
+    officialName: string;
+    active: boolean;
+    registerFormatException: boolean;
+    exceptionReason: string;
+  }>({ officialName: '', active: true, registerFormatException: false, exceptionReason: '' });
+
+  const [editingSubjectCode, setEditingSubjectCode] = useState<string | null>(null);
+  const [subjectDraft, setSubjectDraft] = useState<{
+    officialCourseName: string;
+    semester: SemesterCode | 'ALL';
+    officialCredits: string;
+    activeForCollection: boolean;
+  }>({ officialCourseName: '', semester: 'ALL', officialCredits: '', activeForCollection: true });
 
   // Correction modal state inside drawer
   const [corrFieldKey, setCorrFieldKey] = useState<string>('SEMESTER_III_GPA');
@@ -137,8 +229,12 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
 
   // Config drafts
   const [deadlineDraft, setDeadlineDraft] = useState<string>('');
+  const [deadlineLocalDraft, setDeadlineLocalDraft] = useState<string>('');
+  const [showQuickDeadline, setShowQuickDeadline] = useState<boolean>(false);
   const [consentDraft, setConsentDraft] = useState<string>('');
   const [sheetIdDraft, setSheetIdDraft] = useState<string>('');
+  const [announcementDraft, setAnnouncementDraft] = useState<string>('');
+  const [announcementLevelDraft, setAnnouncementLevelDraft] = useState<'OFF' | 'INFO' | 'WARN' | 'URGENT'>('OFF');
   const [creditsDrafts, setCreditsDrafts] = useState<Record<string, string>>({});
 
   // Subject master add/edit form
@@ -177,10 +273,17 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
       setData(bundle);
       const dl = bundle.configs.find((c) => c.key === 'EDIT_DEADLINE_UTC');
       setDeadlineDraft(dl?.value || '');
+      setDeadlineLocalDraft(utcIsoToLocalInputValue(dl?.timestampValue || dl?.value || ''));
       const cv = bundle.configs.find((c) => c.key === 'ACTIVE_CONSENT_VERSION');
       setConsentDraft(cv?.value || '');
       const sh = bundle.configs.find((c) => c.key === 'GOOGLE_SHEETS_SPREADSHEET_ID');
       setSheetIdDraft(sh?.value || '');
+      const ann = bundle.configs.find((c) => c.key === 'CLASS_ANNOUNCEMENT');
+      setAnnouncementDraft(ann?.value || '');
+      const annLvl = (bundle.configs.find((c) => c.key === 'CLASS_ANNOUNCEMENT_LEVEL')?.value || 'OFF').toUpperCase();
+      setAnnouncementLevelDraft(
+        annLvl === 'INFO' || annLvl === 'WARN' || annLvl === 'URGENT' ? annLvl : 'OFF'
+      );
       const cDrafts: Record<string, string> = {};
       bundle.subjectMaster.forEach((s) => {
         cDrafts[s.courseCode] = s.officialCredits || '';
@@ -223,6 +326,19 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
       : scopedDerivedRows.filter((r) => !r.roster.isSyntheticSample);
   }, [scopedDerivedRows, includeSynthetic]);
 
+  const ranksSemesterRows = useMemo(() => {
+    if (!data) return [];
+    const targetSem = semesterFilter === 'ALL' ? gates.activeSemester : semesterFilter;
+    const rows = buildDerivedRowsForSemester(data, targetSem);
+    return includeSynthetic ? rows : rows.filter((r) => !r.roster.isSyntheticSample);
+  }, [data, semesterFilter, gates.activeSemester, includeSynthetic]);
+
+  const allLatestDerivedRows = useMemo(() => {
+    if (!data) return [];
+    const rows = buildDerivedRowsForSemester(data, 'ALL');
+    return includeSynthetic ? rows : rows.filter((r) => !r.roster.isSyntheticSample);
+  }, [data, includeSynthetic]);
+
   const visibleRoster = useMemo(() => {
     if (!data) return [];
     return includeSynthetic
@@ -232,7 +348,7 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return visibleDerivedRows.filter((row) => {
+    const list = visibleDerivedRows.filter((row) => {
       if (filter === 'submitted' && row.submissionStateLabel !== 'SUBMITTED') return false;
       if (filter === 'not_submitted' && row.submissionStateLabel !== 'NOT_SUBMITTED') return false;
       if (
@@ -243,6 +359,10 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
       )
         return false;
       if (filter === 'u_grade' && !row.hasUGrade) return false;
+      if (gpaBandFilter !== 'all' && !matchesGpaBand(row.summary?.semesterIiiGpa, gpaBandFilter)) return false;
+      if (linkFilter === 'linked' && !row.roster.googleSub) return false;
+      if (linkFilter === 'unlinked' && Boolean(row.roster.googleSub)) return false;
+      if (revisedOnly && row.revisionCount <= 1) return false;
 
       if (!q) return true;
       return (
@@ -258,7 +378,64 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
         )
       );
     });
-  }, [visibleDerivedRows, filter, searchQuery]);
+
+    const mult = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (sortKey === 'name') {
+        return a.roster.officialName.localeCompare(b.roster.officialName) * mult;
+      }
+      if (sortKey === 'gpa') {
+        const ga = parseFloat(a.summary?.semesterIiiGpa || '');
+        const gb = parseFloat(b.summary?.semesterIiiGpa || '');
+        const validA = Number.isFinite(ga);
+        const validB = Number.isFinite(gb);
+        if (!validA && !validB) return a.roster.registerNumberText.localeCompare(b.roster.registerNumberText);
+        if (!validA) return 1;
+        if (!validB) return -1;
+        return (ga - gb) * mult;
+      }
+      if (sortKey === 'cgpa') {
+        const ca = parseFloat(a.summary?.cgpaUpToSemesterIii || '');
+        const cb = parseFloat(b.summary?.cgpaUpToSemesterIii || '');
+        const validA = Number.isFinite(ca);
+        const validB = Number.isFinite(cb);
+        if (!validA && !validB) return a.roster.registerNumberText.localeCompare(b.roster.registerNumberText);
+        if (!validA) return 1;
+        if (!validB) return -1;
+        return (ca - cb) * mult;
+      }
+      if (sortKey === 'rev') {
+        return (a.revisionCount - b.revisionCount) * mult;
+      }
+      if (sortKey === 'updated') {
+        const ta = a.latest?.committedAtUtc?.getTime() || a.latest?.createdAtUtc?.getTime() || 0;
+        const tb = b.latest?.committedAtUtc?.getTime() || b.latest?.createdAtUtc?.getTime() || 0;
+        return (ta - tb) * mult;
+      }
+      return a.roster.registerNumberText.localeCompare(b.roster.registerNumberText) * mult;
+    });
+  }, [visibleDerivedRows, filter, gpaBandFilter, linkFilter, revisedOnly, searchQuery, sortKey, sortDir]);
+
+  const hasActiveAdvancedFilters =
+    gpaBandFilter !== 'all' || linkFilter !== 'all' || revisedOnly || filter !== 'all' || searchQuery.trim() !== '';
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'gpa' || key === 'cgpa' || key === 'rev' || key === 'updated' ? 'desc' : 'asc');
+    }
+  };
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown className="h-3 w-3 opacity-45 shrink-0" />;
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3 w-3 text-[var(--color-accent)] shrink-0" />
+    ) : (
+      <ArrowDown className="h-3 w-3 text-[var(--color-accent)] shrink-0" />
+    );
+  };
 
   const selectedRow: DerivedFinalResultRow | null = useMemo(() => {
     if (!selectedRowRef) return null;
@@ -315,6 +492,236 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
     ).length;
     return { expected: activeRoster.length, submitted, notSubmitted, flagged };
   }, [visibleRoster, visibleDerivedRows]);
+
+  const analytics = useMemo(
+    () => computeClassAnalytics(visibleDerivedRows, stats.expected, displayTz),
+    [visibleDerivedRows, stats.expected, displayTz]
+  );
+
+  const pendingStudents = useMemo(
+    () =>
+      computePendingStudents(
+        visibleDerivedRows,
+        semesterFilter === 'ALL' ? gates.activeSemester : semesterFilter
+      ),
+    [visibleDerivedRows, semesterFilter, gates.activeSemester]
+  );
+
+  const subjectAnalytics = useMemo(
+    () => computeSubjectAnalytics(visibleDerivedRows, data?.subjectMaster || []),
+    [visibleDerivedRows, data?.subjectMaster]
+  );
+
+  const crossSemester = useMemo(
+    () => computeCrossSemesterProgress(data?.derivedRows || [], includeSynthetic),
+    [data?.derivedRows, includeSynthetic]
+  );
+
+  const healthIssues = useMemo(
+    () =>
+      data
+        ? computeDataHealthIssues({
+            derivedRows: data.derivedRows,
+            history: data.history,
+            summaries: data.summaries,
+            results: data.results,
+            unmatched: data.unmatched,
+            audits: data.audits,
+            includeSynthetic,
+          })
+        : [],
+    [data, includeSynthetic]
+  );
+
+  const unresolvedUnmatchedCount = useMemo(() => {
+    if (!data) return 0;
+    const latestSubIds = new Set(visibleDerivedRows.filter((r) => r.latest).map((r) => r.latest!.submissionId));
+    return data.unmatched
+      .filter((u) => (includeSynthetic ? true : !u.isSyntheticSample))
+      .filter((u) => latestSubIds.has(u.submissionId) && u.disposition !== 'STUDENT_REVIEWED').length;
+  }, [data, visibleDerivedRows, includeSynthetic]);
+
+  const healthAlertCount = useMemo(
+    () => healthIssues.filter((i) => i.severity === 'high' || i.severity === 'medium').length,
+    [healthIssues]
+  );
+
+  const selectedStudentHistory = useMemo(() => {
+    if (!data || !selectedRow) return [];
+    return data.history
+      .filter((h) => h.registerNumberText === selectedRow.roster.registerNumberText)
+      .sort((a, b) => {
+        const sa = data.summaries.find((s) => s.submissionId === a.submissionId)?.semester || a.semester || '';
+        const sb = data.summaries.find((s) => s.submissionId === b.submissionId)?.semester || b.semester || '';
+        return sb.localeCompare(sa) || b.revisionNo - a.revisionNo;
+      });
+  }, [data, selectedRow]);
+
+  useEffect(() => {
+    if (!selectedRow) {
+      setDrawerMode('details');
+      setDiffBaseId('');
+      setDiffTargetId('');
+      return;
+    }
+    const matchingSemHistory = selectedStudentHistory.filter((h) => {
+      if (!selectedRow.semester) return true;
+      const sem = data?.summaries.find((s) => s.submissionId === h.submissionId)?.semester || h.semester;
+      return sem === selectedRow.semester;
+    });
+    const list = matchingSemHistory.length >= 2 ? matchingSemHistory : selectedStudentHistory;
+    if (list.length >= 2) {
+      setDiffTargetId(list[0].submissionId);
+      setDiffBaseId(list[1].submissionId);
+    } else if (list.length === 1) {
+      setDiffTargetId(list[0].submissionId);
+      setDiffBaseId(list[0].submissionId);
+    } else {
+      setDiffTargetId('');
+      setDiffBaseId('');
+    }
+  }, [selectedRow, selectedStudentHistory, data?.summaries]);
+
+  const revisionDiffEntries = useMemo(() => {
+    if (!data || !diffBaseId || !diffTargetId) return [];
+    const baseHistory = selectedStudentHistory.find((h) => h.submissionId === diffBaseId);
+    const targetHistory = selectedStudentHistory.find((h) => h.submissionId === diffTargetId);
+    if (!baseHistory || !targetHistory) return [];
+    return computeRevisionDiff({
+      baseHistory,
+      targetHistory,
+      summaries: data.summaries,
+      results: data.results,
+      corrections: data.corrections,
+    });
+  }, [data, selectedStudentHistory, diffBaseId, diffTargetId]);
+
+  const selectedRowIdx = useMemo(() => {
+    if (!selectedRowRef) return -1;
+    return filteredRows.findIndex(
+      (r) =>
+        r.roster.registerNumberText === selectedRowRef.reg &&
+        (r.semester || undefined) === selectedRowRef.semester
+    );
+  }, [filteredRows, selectedRowRef]);
+
+  const openStudentRow = (row: DerivedFinalResultRow, initialMode: 'details' | 'subjects' | 'diff' = 'details') => {
+    setSelectedRowRef({
+      reg: row.roster.registerNumberText,
+      semester: row.semester || undefined,
+    });
+    setInspectedSubmissionId(null);
+    setDrawerMode(initialMode);
+  };
+
+  const updateStudentNote = (reg: string, patch: Partial<StudentAdminNote>) => {
+    setNotesMap((prev) => {
+      const existing: StudentAdminNote = prev[reg] || {
+        registerNumberText: reg,
+        pdfVerified: false,
+        contacted: false,
+        resolved: false,
+        note: '',
+        updatedAtIso: new Date().toISOString(),
+      };
+      const nextMap = {
+        ...prev,
+        [reg]: {
+          ...existing,
+          ...patch,
+          registerNumberText: reg,
+          updatedAtIso: new Date().toISOString(),
+        },
+      };
+      saveStudentNotesMap(nextMap);
+      return nextMap;
+    });
+  };
+
+  const handleApplySavedView = (view: SavedFilterView) => {
+    setSemesterFilter(view.semesterFilter);
+    setFilter(view.filter);
+    setGpaBandFilter(view.gpaBandFilter);
+    setLinkFilter(view.linkFilter);
+    setRevisedOnly(view.revisedOnly);
+    setSearchQuery(view.searchQuery);
+    setSortKey(view.sortKey);
+    setSortDir(view.sortDir);
+    notify('ok', `Applied saved view "${view.name}".`);
+  };
+
+  const handleSaveCurrentView = () => {
+    const trimmed = newViewName.trim();
+    if (!trimmed) {
+      notify('err', 'Enter a short name for this filter view.');
+      return;
+    }
+    const created: SavedFilterView = {
+      id: `custom_${Date.now()}`,
+      name: trimmed.slice(0, 40),
+      semesterFilter,
+      filter,
+      gpaBandFilter,
+      linkFilter,
+      revisedOnly,
+      searchQuery,
+      sortKey,
+      sortDir,
+    };
+    const next = [...savedViews, created];
+    setSavedViews(next);
+    saveCustomFilterViews(next);
+    setNewViewName('');
+    setShowSaveViewInput(false);
+    notify('ok', `Saved filter view "${created.name}" on this browser.`);
+  };
+
+  const handleDeleteSavedView = (id: string) => {
+    const next = savedViews.filter((v) => v.id !== id || v.builtIn);
+    setSavedViews(next);
+    saveCustomFilterViews(next);
+    notify('ok', 'Removed saved filter view.');
+  };
+
+  const handleHealthAction = (issue: DataHealthIssue) => {
+    if (issue.actionKind === 'review_queue') {
+      setTab('review');
+      return;
+    }
+    if (issue.actionKind === 'pending_tab') {
+      setTab('pending');
+      return;
+    }
+    if (issue.row) {
+      openStudentRow(issue.row, canCorrect ? 'subjects' : 'details');
+    }
+  };
+
+  const navigateDrawerStudent = (delta: number) => {
+    if (selectedRowIdx < 0) return;
+    const nextIdx = selectedRowIdx + delta;
+    if (nextIdx >= 0 && nextIdx < filteredRows.length) {
+      openStudentRow(filteredRows[nextIdx], 'details');
+    }
+  };
+
+  useEffect(() => {
+    if (!selectedRow) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        navigateDrawerStudent(-1);
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigateDrawerStudent(1);
+      } else if (e.key === 'Escape' && !printTarget) {
+        setSelectedRowRef(null);
+        setInspectedSubmissionId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleInitDefaults = async () => {
     setBusyAction('init');
@@ -492,11 +899,15 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
     e.preventDefault();
     if (!selectedRow) return;
     let normalizedValue = corrValue.trim();
-    if (
-      corrFieldKey === 'SEMESTER_III_GPA' ||
-      corrFieldKey === 'CGPA_UP_TO_SEMESTER_III' ||
-      corrFieldKey.endsWith('.GRADE_POINT')
-    ) {
+    if (corrFieldKey === 'SEMESTER_III_GPA' || corrFieldKey === 'CGPA_UP_TO_SEMESTER_III') {
+      const check = parseAcademicSummaryValue(normalizedValue);
+      if (!check.valid) {
+        notify('err', check.error || 'Enter 0.00–10.00, or NA / NR / PENDING.');
+        return;
+      }
+      normalizedValue = check.normalized;
+    }
+    if (corrFieldKey.endsWith('.GRADE_POINT')) {
       const check = parseAcademicDecimal(normalizedValue);
       if (!check.valid) {
         notify('err', check.error || 'Enter a valid decimal 0.00–10.00.');
@@ -568,26 +979,62 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
     }
   };
 
-  const handleSaveDeadline = async () => {
+  const handleSaveDeadline = async (overrideIso?: string) => {
+    const nextIso = overrideIso !== undefined ? overrideIso.trim() : deadlineDraft.trim();
     setBusyAction('deadline');
     try {
       await updateConfigSetting(
         'EDIT_DEADLINE_UTC',
-        deadlineDraft.trim(),
+        nextIso,
         'Optional deadline (ISO UTC). Leave blank to keep submissions open indefinitely.',
         user.uid,
         true
       );
+      setDeadlineDraft(nextIso);
+      setDeadlineLocalDraft(utcIsoToLocalInputValue(nextIso));
       notify(
         'ok',
-        deadlineDraft.trim()
-          ? 'Updated optional edit deadline.'
-          : 'Cleared edit deadline — submissions remain open indefinitely.'
+        nextIso
+          ? 'Updated submission deadline.'
+          : 'Cleared deadline — submissions remain open indefinitely.'
       );
       await loadData();
       await onConfigUpdated();
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'Invalid UTC deadline timestamp.');
+      notify('err', err instanceof Error ? err.message : 'Invalid deadline timestamp.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePublishAnnouncement = async () => {
+    const cleanText = announcementDraft.trim().slice(0, 500);
+    const nextLevel = cleanText ? announcementLevelDraft : 'OFF';
+    setBusyAction('announcement');
+    try {
+      await updateConfigSetting(
+        'CLASS_ANNOUNCEMENT',
+        cleanText,
+        'Live announcement banner displayed to signed-in students.',
+        user.uid
+      );
+      await updateConfigSetting(
+        'CLASS_ANNOUNCEMENT_LEVEL',
+        nextLevel,
+        'Announcement banner tone: OFF, INFO, WARN, or URGENT.',
+        user.uid
+      );
+      setAnnouncementLevelDraft(nextLevel);
+      notify(
+        'ok',
+        nextLevel === 'OFF'
+          ? 'Class announcement hidden.'
+          : `Published ${nextLevel} announcement to all students.`
+      );
+      await loadData();
+      await onConfigUpdated();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Failed to publish announcement.');
     } finally {
       setBusyAction(null);
     }
@@ -720,7 +1167,68 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
     }
   };
 
-  const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
+  const handleSaveInlineRoster = async (target: RosterRecord) => {
+    if (!rosterDraft.officialName.trim()) {
+      notify('err', 'Student name cannot be empty.');
+      return;
+    }
+    setBusyAction(`inline_roster:${target.registerNumberText}`);
+    try {
+      await upsertRosterEntry(
+        {
+          registerNumberText: target.registerNumberText,
+          officialName: rosterDraft.officialName.trim(),
+          collegeEmailLowercase: target.collegeEmailLowercase,
+          active: rosterDraft.active,
+          registerFormatException: rosterDraft.registerFormatException,
+          exceptionReason: rosterDraft.exceptionReason.trim(),
+        },
+        user.uid
+      );
+      setEditingRosterReg(null);
+      notify('ok', `Updated ${target.registerNumberText} (existing Google link preserved).`);
+      await loadData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Inline roster update failed.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveInlineSubject = async (target: SubjectMasterRecord) => {
+    if (!subjectDraft.officialCourseName.trim()) {
+      notify('err', 'Course name cannot be empty.');
+      return;
+    }
+    setBusyAction(`inline_subject:${target.courseCode}`);
+    try {
+      await upsertSubjectMasterEntry(
+        {
+          courseCode: target.courseCode,
+          officialCourseName: subjectDraft.officialCourseName.trim(),
+          courseType: target.courseType,
+          semester: subjectDraft.semester,
+          officialCredits: subjectDraft.officialCredits.trim(),
+          activeForCollection: subjectDraft.activeForCollection,
+        },
+        user.uid
+      );
+      setEditingSubjectCode(null);
+      notify('ok', `Saved changes to ${target.courseCode}.`);
+      await loadData();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : `Failed to update ${target.courseCode}.`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode; count?: number }> = [
+    { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'pending', label: 'Pending', icon: <Clock className="h-4 w-4" />, count: pendingStudents.length },
+    { id: 'ranks', label: 'Ranks', icon: <Trophy className="h-4 w-4" /> },
+    { id: 'review', label: 'Review Queue', icon: <ClipboardList className="h-4 w-4" />, count: unresolvedUnmatchedCount },
+    { id: 'health', label: 'Data Health', icon: <Activity className="h-4 w-4" />, count: healthAlertCount },
     { id: 'results', label: 'Final Results', icon: <FileSpreadsheet className="h-4 w-4" /> },
     { id: 'roster', label: 'Roster Manager', icon: <Users className="h-4 w-4" /> },
     { id: 'config', label: 'Config & Subjects', icon: <Settings2 className="h-4 w-4" /> },
@@ -751,6 +1259,11 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                 >
                   {item.icon}
                   <span>{item.label}</span>
+                  {typeof item.count === 'number' && item.count > 0 && (
+                    <span className="ml-auto font-mono text-[11px] tabular-nums text-[var(--color-warn)]">
+                      {item.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -821,11 +1334,112 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                 ))}
               </select>
             </li>
-            <li className="flex items-start justify-between gap-2">
-              <span>Deadline</span>
-              <span className="font-mono text-[var(--color-ink)]">
-                {gates.deadlineDate ? formatUtcInTimezone(gates.deadlineDate, displayTz).split(',')[0] : 'None'}
-              </span>
+            <li className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span>Deadline</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-mono text-[var(--color-ink)] truncate">
+                    {gates.deadlineDate ? formatUtcInTimezone(gates.deadlineDate, displayTz).split(',')[0] : 'None'}
+                  </span>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickDeadline((v) => !v)}
+                      className="text-[11px] font-mono text-[var(--color-accent)] hover:underline cursor-pointer shrink-0"
+                    >
+                      {showQuickDeadline ? 'Close' : 'Set'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <AnimatePresence initial={false}>
+                {isSuperAdmin && showQuickDeadline && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-canvas)]/80 p-2.5 space-y-2">
+                      <input
+                        type="datetime-local"
+                        aria-label="Quick deadline date and time"
+                        value={deadlineLocalDraft}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDeadlineLocalDraft(val);
+                          setDeadlineDraft(localInputValueToUtcIso(val));
+                        }}
+                        className="w-full min-h-[34px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-surface)] px-2 text-[11px] font-mono text-[var(--color-ink)]"
+                      />
+                      <div className="grid grid-cols-2 gap-1 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const iso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+                            setDeadlineDraft(iso);
+                            setDeadlineLocalDraft(utcIsoToLocalInputValue(iso));
+                          }}
+                          className="px-1.5 py-1 rounded border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] cursor-pointer"
+                        >
+                          +24h
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const d = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+                            d.setHours(23, 59, 0, 0);
+                            const iso = d.toISOString();
+                            setDeadlineDraft(iso);
+                            setDeadlineLocalDraft(utcIsoToLocalInputValue(iso));
+                          }}
+                          className="px-1.5 py-1 rounded border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] cursor-pointer"
+                        >
+                          +3 days
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const d = new Date();
+                            const daysToSun = (7 - d.getDay()) % 7 || 7;
+                            d.setDate(d.getDate() + daysToSun);
+                            d.setHours(23, 59, 0, 0);
+                            const iso = d.toISOString();
+                            setDeadlineDraft(iso);
+                            setDeadlineLocalDraft(utcIsoToLocalInputValue(iso));
+                          }}
+                          className="px-1.5 py-1 rounded border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] cursor-pointer"
+                        >
+                          End of week
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction === 'deadline'}
+                          onClick={() => {
+                            void handleSaveDeadline('');
+                            setShowQuickDeadline(false);
+                          }}
+                          className="px-1.5 py-1 rounded border border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-bad)] hover:bg-[var(--color-bad-soft)] cursor-pointer"
+                        >
+                          No deadline
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyAction === 'deadline'}
+                        onClick={() => {
+                          void handleSaveDeadline();
+                          setShowQuickDeadline(false);
+                        }}
+                        className="btn-motion btn-gold w-full min-h-[30px] rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {busyAction === 'deadline' ? 'Saving…' : 'Save deadline'}
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </li>
             <li className="flex items-start justify-between gap-2">
               <span>Subject credits</span>
@@ -890,11 +1504,31 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
             <button
               type="button"
               disabled={!data}
+              onClick={() => setPrintTarget({ kind: 'class' })}
+              className="btn-motion px-3 py-2 text-xs font-medium text-[var(--color-ink)] bg-[var(--color-surface)] border border-[var(--color-line-strong)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print Report</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!data}
+              onClick={() => setShowCustomExportModal(true)}
+              className="btn-motion px-3 py-2 text-xs font-medium text-[var(--color-ink)] bg-[var(--color-surface)] border border-[var(--color-line-strong)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Custom Export</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!data}
               onClick={() => data && exportFinalResultsCsv(scopedDerivedRows, data.subjectMaster, includeSynthetic)}
               className="btn-motion px-3 py-2 text-xs font-medium text-[var(--color-ink)] bg-[var(--color-surface)] border border-[var(--color-line-strong)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{semesterFilter === 'ALL' ? 'Final CSV (I–X)' : `Final CSV (Sem ${semesterFilter})`}</span>
+              <span>{semesterFilter === 'ALL' ? 'Final CSV' : `CSV (Sem ${semesterFilter})`}</span>
             </button>
 
             <button
@@ -904,7 +1538,7 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
               className="btn-motion px-3 py-2 text-xs font-medium text-[var(--color-ink)] bg-[var(--color-surface)] border border-[var(--color-line-strong)] hover:bg-[var(--color-surface-subtle)] disabled:opacity-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <History className="h-3.5 w-3.5" />
-              <span>All Revisions CSV</span>
+              <span>Revisions CSV</span>
             </button>
 
             <button
@@ -921,7 +1555,7 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
               className="btn-motion min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#050e0b] bg-[var(--color-ok)] hover:opacity-95 disabled:opacity-50 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <UploadCloud className="h-3.5 w-3.5" />
-              <span>Sync Google Sheets</span>
+              <span>Sync Sheets</span>
             </button>
 
             <button
@@ -1113,6 +1747,105 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
           </section>
         )}
 
+        {/* TAB: Analytics Dashboard */}
+        {tab === 'analytics' && (
+          <AdminAnalyticsTab
+            loading={loading}
+            semesterFilter={semesterFilter}
+            onChangeSemester={(next) => {
+              setSemesterFilter(next);
+              setSelectedRowRef(null);
+              setInspectedSubmissionId(null);
+            }}
+            analytics={analytics}
+            subjectAnalytics={subjectAnalytics}
+            crossSemester={crossSemester}
+            onSelectGpaBand={(bandId) => {
+              setFilter('submitted');
+              setGpaBandFilter(bandId);
+              setTab('results');
+            }}
+            onOpenStudent={(row) => openStudentRow(row, 'details')}
+            onPrintClassReport={() => setPrintTarget({ kind: 'class' })}
+            onJumpToPending={() => setTab('pending')}
+          />
+        )}
+
+        {/* TAB: Pending Students & Reminders */}
+        {tab === 'pending' && (
+          <AdminPendingTab
+            loading={loading}
+            adminEmail={user.email || ''}
+            semesterFilter={semesterFilter}
+            activeSemester={gates.activeSemester}
+            onChangeSemester={(next) => {
+              setSemesterFilter(next);
+              setSelectedRowRef(null);
+              setInspectedSubmissionId(null);
+            }}
+            pendingStudents={pendingStudents}
+            deadlineDate={gates.deadlineDate}
+            displayTimezone={displayTz}
+            onNotify={notify}
+            onOpenStudent={(entry) => openStudentRow(entry.row, 'details')}
+          />
+        )}
+
+        {/* TAB: Class Ranks & Student Release */}
+        {tab === 'ranks' && data && (
+          <AdminRanksTab
+            loading={loading}
+            isSuperAdmin={isSuperAdmin}
+            adminUid={user.uid}
+            activeSemester={gates.activeSemester}
+            semesterFilter={semesterFilter}
+            onChangeSemester={(next) => {
+              setSemesterFilter(next);
+              setSelectedRowRef(null);
+              setInspectedSubmissionId(null);
+            }}
+            derivedRows={ranksSemesterRows}
+            allDerivedRows={allLatestDerivedRows}
+            configs={data.configs}
+            onOpenStudent={(row) => openStudentRow(row, 'details')}
+            onPrintClassReport={() => setPrintTarget({ kind: 'class' })}
+            onRefresh={loadData}
+            onConfigUpdated={onConfigUpdated}
+            onNotify={notify}
+          />
+        )}
+
+        {/* TAB: Review Queue (Unmatched Courses & OCR Edits) */}
+        {tab === 'review' && data && (
+          <AdminReviewQueueTab
+            loading={loading}
+            canCorrect={canCorrect}
+            unmatched={data.unmatched}
+            audits={data.audits}
+            derivedRows={visibleDerivedRows}
+            includeSynthetic={includeSynthetic}
+            onNotify={notify}
+            onRefresh={loadData}
+            onOpenSubjectEditor={(row) => openStudentRow(row, canCorrect ? 'subjects' : 'details')}
+          />
+        )}
+
+        {/* TAB: Data Health & Duplicate Scanner */}
+        {tab === 'health' && (
+          <AdminDataHealthTab
+            loading={loading}
+            issues={healthIssues}
+            notesMap={notesMap}
+            onImportNotes={(imported) => {
+              const merged = { ...notesMap, ...imported };
+              setNotesMap(merged);
+              saveStudentNotesMap(merged);
+            }}
+            onAction={handleHealthAction}
+            onNotify={notify}
+          />
+        )}
+
         {/* TAB 1: Final Results Derived Table */}
         {tab === 'results' && (
           <section key="tab-results" className="animate-panel-swap rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] overflow-hidden">
@@ -1134,30 +1867,170 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
               />
             </div>
 
-            <div className="p-4 border-b border-[var(--color-line)] flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="h-4 w-4 text-[var(--color-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search register no, name, code, grade…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full min-h-[38px] pl-9 pr-3 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] text-sm text-[var(--color-ink)]"
+            <div className="p-4 border-b border-[var(--color-line)] space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="h-4 w-4 text-[var(--color-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search register no, name, code, grade…"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full min-h-[38px] pl-9 pr-3 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] text-sm text-[var(--color-ink)]"
+                  />
+                </div>
+
+                <SlidingTabs<ResultFilter>
+                  ariaLabel="Filter result state"
+                  value={filter}
+                  onChange={setFilter}
+                  items={[
+                    { id: 'all', label: 'All' },
+                    { id: 'submitted', label: 'Submitted' },
+                    { id: 'not_submitted', label: 'Not Submitted' },
+                    { id: 'flagged', label: 'Flagged' },
+                    { id: 'u_grade', label: 'U Grade' },
+                  ]}
                 />
               </div>
 
-              <SlidingTabs<ResultFilter>
-                ariaLabel="Filter result state"
-                value={filter}
-                onChange={setFilter}
-                items={[
-                  { id: 'all', label: 'All' },
-                  { id: 'submitted', label: 'Submitted' },
-                  { id: 'not_submitted', label: 'Not Submitted' },
-                  { id: 'flagged', label: 'Flagged' },
-                  { id: 'u_grade', label: 'U Grade' },
-                ]}
-              />
+              {/* Advanced Filters & Count Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[var(--color-line)] text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter by GPA band"
+                    value={gpaBandFilter}
+                    onChange={(e) => setGpaBandFilter(e.target.value)}
+                    className="min-h-[32px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2.5 text-xs font-mono text-[var(--color-ink)] cursor-pointer"
+                  >
+                    <option value="all">GPA: All</option>
+                    <option value="9_10">GPA: 9.00–10.00</option>
+                    <option value="8_899">GPA: 8.00–8.99</option>
+                    <option value="7_799">GPA: 7.00–7.99</option>
+                    <option value="6_699">GPA: 6.00–6.99</option>
+                    <option value="5_599">GPA: 5.00–5.99</option>
+                    <option value="below_7">GPA: Below 7.00</option>
+                    <option value="below_5">GPA: Below 5.00</option>
+                  </select>
+
+                  <select
+                    aria-label="Filter by Google link status"
+                    value={linkFilter}
+                    onChange={(e) => setLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
+                    className="min-h-[32px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2.5 text-xs text-[var(--color-ink)] cursor-pointer"
+                  >
+                    <option value="all">Account: All</option>
+                    <option value="linked">Account: Linked</option>
+                    <option value="unlinked">Account: Unlinked</option>
+                  </select>
+
+                  <label className="inline-flex items-center gap-1.5 min-h-[32px] px-2.5 rounded-lg border border-[var(--color-line)] bg-[var(--color-canvas)]/60 text-[var(--color-ink-secondary)] cursor-pointer hover:text-[var(--color-ink)]">
+                    <input
+                      type="checkbox"
+                      checked={revisedOnly}
+                      onChange={(e) => setRevisedOnly(e.target.checked)}
+                      className="accent-[var(--color-accent)]"
+                    />
+                    <span>Revised only</span>
+                  </label>
+
+                  {hasActiveAdvancedFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setFilter('all');
+                        setGpaBandFilter('all');
+                        setLinkFilter('all');
+                        setRevisedOnly(false);
+                      }}
+                      className="text-xs font-medium text-[var(--color-accent)] hover:underline px-1.5 cursor-pointer"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+
+                <span className="font-mono text-[11px] tabular-nums text-[var(--color-ink-muted)]">
+                  Showing {filteredRows.length} of {visibleDerivedRows.length}
+                  {gpaBandFilter !== 'all' ? ` · ${getGpaBandLabel(gpaBandFilter)}` : ''}
+                </span>
+              </div>
+
+              {/* Saved Filter Views Strip */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--color-line)] text-xs">
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--color-ink-muted)] mr-1">
+                  <Bookmark className="h-3 w-3" />
+                  <span>Views</span>
+                </span>
+                {savedViews.map((v) => (
+                  <div
+                    key={v.id}
+                    className="inline-flex items-center rounded-lg border border-[var(--color-line)] bg-[var(--color-canvas)]/70 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleApplySavedView(v)}
+                      className="px-2.5 py-1 text-[11px] font-medium text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] hover:bg-[var(--color-surface-subtle)] cursor-pointer transition-colors"
+                    >
+                      {v.name}
+                    </button>
+                    {!v.builtIn && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSavedView(v.id)}
+                        aria-label={`Delete saved view ${v.name}`}
+                        className="px-1.5 py-1 text-[var(--color-ink-muted)] hover:text-[var(--color-bad)] border-l border-[var(--color-line)] cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {showSaveViewInput ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="View name…"
+                      value={newViewName}
+                      onChange={(e) => setNewViewName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveCurrentView();
+                        } else if (e.key === 'Escape') {
+                          setShowSaveViewInput(false);
+                        }
+                      }}
+                      className="min-h-[28px] w-36 rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2 text-[11px] text-[var(--color-ink)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCurrentView}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-[#050e0b] bg-[var(--color-accent)] rounded-lg cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSaveViewInput(false)}
+                      className="px-1.5 py-1 text-[11px] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveViewInput(true)}
+                    className="px-2.5 py-1 text-[11px] font-medium text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] border border-dashed border-[var(--color-accent-border)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Save view</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {loading ? (
@@ -1252,13 +2125,38 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                   <table className="w-full text-left text-sm border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--color-line)] bg-[var(--color-canvas)] text-xs text-[var(--color-ink-muted)]">
-                      <th className="px-4 py-3 font-medium">Register No.</th>
-                      <th className="px-4 py-3 font-medium">Official Name</th>
+                      <th className="px-4 py-3 font-medium">
+                        <button type="button" onClick={() => toggleSort('reg')} className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer">
+                          <span>Register No.</span>
+                          {renderSortIcon('reg')}
+                        </button>
+                      </th>
+                      <th className="px-4 py-3 font-medium">
+                        <button type="button" onClick={() => toggleSort('name')} className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer">
+                          <span>Official Name</span>
+                          {renderSortIcon('name')}
+                        </button>
+                      </th>
                       <th className="px-4 py-3 font-medium">State</th>
                       <th className="px-4 py-3 font-medium">Sem</th>
-                      <th className="px-4 py-3 font-medium text-right">Rev</th>
-                      <th className="px-4 py-3 font-medium text-right">Sem GPA</th>
-                      <th className="px-4 py-3 font-medium text-right">CGPA</th>
+                      <th className="px-4 py-3 font-medium text-right">
+                        <button type="button" onClick={() => toggleSort('rev')} className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer">
+                          <span>Rev</span>
+                          {renderSortIcon('rev')}
+                        </button>
+                      </th>
+                      <th className="px-4 py-3 font-medium text-right">
+                        <button type="button" onClick={() => toggleSort('gpa')} className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer">
+                          <span>Sem GPA</span>
+                          {renderSortIcon('gpa')}
+                        </button>
+                      </th>
+                      <th className="px-4 py-3 font-medium text-right">
+                        <button type="button" onClick={() => toggleSort('cgpa')} className="inline-flex items-center gap-1 hover:text-[var(--color-ink)] cursor-pointer">
+                          <span>CGPA</span>
+                          {renderSortIcon('cgpa')}
+                        </button>
+                      </th>
                       <th className="px-4 py-3 font-medium">Review Notes</th>
                     </tr>
                   </thead>
@@ -1286,7 +2184,13 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                           {row.roster.registerNumberText}
                         </td>
                         <td className="px-4 py-2.5 font-medium text-[var(--color-ink)] whitespace-nowrap">
-                          {row.roster.officialName}
+                          <span>{row.roster.officialName}</span>
+                          {notesMap[row.roster.registerNumberText]?.resolved && (
+                            <CheckCircle2 className="inline-block h-3.5 w-3.5 ml-1.5 text-[var(--color-ok)]" aria-label="Marked resolved" />
+                          )}
+                          {notesMap[row.roster.registerNumberText]?.note.trim() && (
+                            <StickyNote className="inline-block h-3 w-3 ml-1.5 text-[var(--color-accent)] opacity-80" aria-label="Has private note" />
+                          )}
                           {row.roster.isSyntheticSample && (
                             <span className="ml-2 text-xs font-mono text-[var(--color-warn)]">(synthetic)</span>
                           )}
@@ -1501,42 +2405,129 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--color-line)]">
-                    {visibleRoster.map((r) => (
-                      <tr key={r.registerNumberText}>
-                        <td className="px-4 py-3 font-mono text-xs tabular-nums text-[var(--color-ink)]">
-                          {r.registerNumberText}
-                        </td>
-                        <td className="px-4 py-3 text-[var(--color-ink)] font-medium">
-                          {r.officialName}
-                          {r.registerFormatException && (
-                            <span className="ml-2 text-xs text-[var(--color-warn)]">(exception)</span>
-                          )}
-                          {r.isSyntheticSample && (
-                            <span className="ml-2 text-xs font-mono text-[var(--color-warn)]">(synthetic)</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-[var(--color-ink-secondary)]">
-                          {r.collegeEmailLowercase}
-                        </td>
-                        <td className="px-4 py-3 text-xs font-mono">{r.identityStatus}</td>
-                        <td className="px-4 py-3 text-xs font-mono text-[var(--color-ink-muted)]">
-                          {r.googleSub ? `${r.googleSub.slice(0, 10)}…` : 'Unlinked'}
-                        </td>
-                        {isSuperAdmin && (
-                          <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              disabled={busyAction !== null}
-                              onClick={() => setRosterToDelete(r)}
-                              className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-bad)] disabled:opacity-50 cursor-pointer"
-                              aria-label={`Remove ${r.registerNumberText}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                    {visibleRoster.map((r) => {
+                      const isEditing = editingRosterReg === r.registerNumberText;
+                      return (
+                        <tr key={r.registerNumberText} className={isEditing ? 'bg-[var(--color-accent-soft)]/30' : ''}>
+                          <td className="px-4 py-3 font-mono text-xs tabular-nums text-[var(--color-ink)] whitespace-nowrap">
+                            {r.registerNumberText}
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                          <td className="px-4 py-3 text-[var(--color-ink)] font-medium">
+                            {isEditing ? (
+                              <div className="space-y-1.5 min-w-[200px]">
+                                <input
+                                  type="text"
+                                  value={rosterDraft.officialName}
+                                  onChange={(e) => setRosterDraft((d) => ({ ...d, officialName: e.target.value }))}
+                                  className="w-full min-h-[34px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2.5 text-xs text-[var(--color-ink)]"
+                                />
+                                <div className="flex flex-wrap items-center gap-3 text-[11px] font-normal text-[var(--color-ink-secondary)]">
+                                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={rosterDraft.active}
+                                      onChange={(e) => setRosterDraft((d) => ({ ...d, active: e.target.checked }))}
+                                      className="accent-[var(--color-accent)]"
+                                    />
+                                    <span>Active</span>
+                                  </label>
+                                  <label className="inline-flex items-center gap-1 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={rosterDraft.registerFormatException}
+                                      onChange={(e) => setRosterDraft((d) => ({ ...d, registerFormatException: e.target.checked }))}
+                                      className="accent-[var(--color-accent)]"
+                                    />
+                                    <span>Exception</span>
+                                  </label>
+                                </div>
+                                {rosterDraft.registerFormatException && (
+                                  <input
+                                    type="text"
+                                    placeholder="Exception reason"
+                                    value={rosterDraft.exceptionReason}
+                                    onChange={(e) => setRosterDraft((d) => ({ ...d, exceptionReason: e.target.value }))}
+                                    className="w-full min-h-[30px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2 text-[11px] text-[var(--color-ink)]"
+                                  />
+                                )}
+                              </div>
+                            ) : (
+                              <>
+                                <span>{r.officialName}</span>
+                                {!r.active && (
+                                  <span className="ml-2 text-xs font-mono text-[var(--color-bad)]">(inactive)</span>
+                                )}
+                                {r.registerFormatException && (
+                                  <span className="ml-2 text-xs text-[var(--color-warn)]">(exception)</span>
+                                )}
+                                {r.isSyntheticSample && (
+                                  <span className="ml-2 text-xs font-mono text-[var(--color-warn)]">(synthetic)</span>
+                                )}
+                              </>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-[var(--color-ink-secondary)]">
+                            {r.collegeEmailLowercase}
+                          </td>
+                          <td className="px-4 py-3 text-xs font-mono">{r.identityStatus}</td>
+                          <td className="px-4 py-3 text-xs font-mono text-[var(--color-ink-muted)]">
+                            {r.googleSub ? `${r.googleSub.slice(0, 10)}…` : 'Unlinked'}
+                          </td>
+                          {isSuperAdmin && (
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              {isEditing ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => void handleSaveInlineRoster(r)}
+                                    className="btn-motion btn-gold px-2.5 py-1 text-xs rounded-lg cursor-pointer disabled:opacity-50"
+                                  >
+                                    {busyAction === `inline_roster:${r.registerNumberText}` ? 'Saving…' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingRosterReg(null)}
+                                    className="btn-motion px-2.5 py-1 text-xs border border-[var(--color-line-strong)] rounded-lg text-[var(--color-ink-secondary)] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => {
+                                      setEditingRosterReg(r.registerNumberText);
+                                      setRosterDraft({
+                                        officialName: r.officialName,
+                                        active: r.active,
+                                        registerFormatException: r.registerFormatException,
+                                        exceptionReason: r.exceptionReason || '',
+                                      });
+                                    }}
+                                    className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-accent)] disabled:opacity-50 cursor-pointer"
+                                    aria-label={`Edit ${r.registerNumberText}`}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => setRosterToDelete(r)}
+                                    className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-bad)] disabled:opacity-50 cursor-pointer"
+                                    aria-label={`Remove ${r.registerNumberText}`}
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1563,7 +2554,14 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
               </div>
 
               <div className="divide-y divide-[var(--color-line)]">
-                {data.configs.map((cfg) => {
+                {data.configs
+                  .filter(
+                    (cfg) =>
+                      cfg.key !== 'CLASS_ANNOUNCEMENT' &&
+                      cfg.key !== 'CLASS_ANNOUNCEMENT_LEVEL' &&
+                      !cfg.key.startsWith('RANKS_')
+                  )
+                  .map((cfg) => {
                   const isBool = cfg.value === 'TRUE' || cfg.value === 'FALSE';
                   const isDeadline = cfg.key === 'EDIT_DEADLINE_UTC';
                   const isConsent = cfg.key === 'ACTIVE_CONSENT_VERSION';
@@ -1582,33 +2580,89 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                         {isDeadline && (
                           <p className="text-xs font-mono text-[var(--color-accent)] tabular-nums">
                             Displays to students as:{' '}
-                            {formatUtcInTimezone(
-                              cfg.timestampValue || (cfg.value ? new Date(cfg.value) : null),
-                              displayTz
-                            )}
+                            {deadlineLocalDraft
+                              ? formatUtcInTimezone(new Date(localInputValueToUtcIso(deadlineLocalDraft)), displayTz)
+                              : 'No deadline (open indefinitely)'}
                           </p>
                         )}
                       </div>
 
                       {isDeadline ? (
-                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                          <input
-                            type="text"
-                            disabled={!isSuperAdmin}
-                            placeholder="YYYY-MM-DDTHH:MM:SS.000Z"
-                            value={deadlineDraft}
-                            onChange={(e) => setDeadlineDraft(e.target.value)}
-                            className="min-h-[38px] w-60 rounded-lg border border-[var(--color-line-strong)] px-3 text-xs font-mono text-[var(--color-ink)] disabled:bg-[var(--color-canvas)]"
-                          />
+                        <div className="space-y-2 shrink-0 w-full sm:w-auto">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <input
+                              type="datetime-local"
+                              disabled={!isSuperAdmin}
+                              value={deadlineLocalDraft}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDeadlineLocalDraft(val);
+                                setDeadlineDraft(localInputValueToUtcIso(val));
+                              }}
+                              className="min-h-[38px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-3 text-xs font-mono text-[var(--color-ink)] disabled:opacity-60"
+                            />
+                            {isSuperAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveDeadline()}
+                                disabled={busyAction === 'deadline'}
+                                className="btn-motion btn-gold px-3.5 py-2 text-xs rounded-lg cursor-pointer"
+                              >
+                                {busyAction === 'deadline' ? 'Saving…' : 'Save'}
+                              </button>
+                            )}
+                          </div>
                           {isSuperAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => void handleSaveDeadline()}
-                              disabled={busyAction === 'deadline'}
-                              className="btn-motion btn-gold px-3.5 py-2 text-xs rounded-lg cursor-pointer"
-                            >
-                              Save UTC
-                            </button>
+                            <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+                                  const iso = d.toISOString();
+                                  setDeadlineDraft(iso);
+                                  setDeadlineLocalDraft(utcIsoToLocalInputValue(iso));
+                                }}
+                                className="px-2 py-1 rounded-md border border-[var(--color-line)] bg-[var(--color-canvas)] text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] cursor-pointer"
+                              >
+                                +24h
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const d = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+                                  d.setHours(23, 59, 0, 0);
+                                  const iso = d.toISOString();
+                                  setDeadlineDraft(iso);
+                                  setDeadlineLocalDraft(utcIsoToLocalInputValue(iso));
+                                }}
+                                className="px-2 py-1 rounded-md border border-[var(--color-line)] bg-[var(--color-canvas)] text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] cursor-pointer"
+                              >
+                                +3 days
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const d = new Date();
+                                  const daysToSun = (7 - d.getDay()) % 7 || 7;
+                                  d.setDate(d.getDate() + daysToSun);
+                                  d.setHours(23, 59, 0, 0);
+                                  const iso = d.toISOString();
+                                  setDeadlineDraft(iso);
+                                  setDeadlineLocalDraft(utcIsoToLocalInputValue(iso));
+                                }}
+                                className="px-2 py-1 rounded-md border border-[var(--color-line)] bg-[var(--color-canvas)] text-[var(--color-ink-secondary)] hover:text-[var(--color-accent)] cursor-pointer"
+                              >
+                                End of week
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyAction === 'deadline'}
+                                onClick={() => void handleSaveDeadline('')}
+                                className="px-2 py-1 rounded-md border border-[var(--color-line)] bg-[var(--color-canvas)] text-[var(--color-bad)] hover:bg-[var(--color-bad-soft)] cursor-pointer"
+                              >
+                                Clear deadline
+                              </button>
+                            </div>
                           )}
                         </div>
                       ) : isConsent ? (
@@ -1736,6 +2790,90 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                   </div>
                 )}
               </div>
+            </section>
+
+            {/* Live Class Announcement Banner Manager */}
+            <section className="rounded-xl border border-[var(--color-line)] bg-[var(--color-surface)] p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h2 className="text-base font-semibold text-[var(--color-ink)] flex items-center gap-2">
+                    <Megaphone className="h-4 w-4 text-[var(--color-accent)]" />
+                    <span>Live student announcement banner</span>
+                  </h2>
+                  <p className="text-xs text-[var(--color-ink-secondary)]">
+                    Broadcast a dismissible notice to every signed-in student portal immediately (no database rule changes required).
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-[var(--color-ink-muted)]">
+                  {announcementDraft.length}/500
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-[180px_1fr] gap-3">
+                <select
+                  aria-label="Announcement level"
+                  disabled={!isSuperAdmin}
+                  value={announcementLevelDraft}
+                  onChange={(e) => setAnnouncementLevelDraft(e.target.value as 'OFF' | 'INFO' | 'WARN' | 'URGENT')}
+                  className="min-h-[40px] rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-3 text-xs font-mono text-[var(--color-ink)] disabled:opacity-60"
+                >
+                  <option value="OFF">OFF (Hidden)</option>
+                  <option value="INFO">INFO (Gold)</option>
+                  <option value="WARN">WARN (Amber)</option>
+                  <option value="URGENT">URGENT (Rose)</option>
+                </select>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  disabled={!isSuperAdmin}
+                  placeholder="e.g. Please submit your verified Semester III marksheet by Friday 11:59 PM IST."
+                  value={announcementDraft}
+                  onChange={(e) => setAnnouncementDraft(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-3 py-2 text-xs text-[var(--color-ink)] disabled:opacity-60"
+                />
+              </div>
+
+              {announcementLevelDraft !== 'OFF' && announcementDraft.trim() && (
+                <div
+                  className={`rounded-xl border px-4 py-3 text-xs space-y-0.5 ${
+                    announcementLevelDraft === 'URGENT'
+                      ? 'border-[var(--color-bad-border)] bg-[var(--color-bad-soft)] text-[var(--color-bad)]'
+                      : announcementLevelDraft === 'WARN'
+                        ? 'border-[var(--color-warn-border)] bg-[var(--color-warn-soft)] text-[var(--color-warn)]'
+                        : 'border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+                  }`}
+                >
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em]">Student preview</p>
+                  <p className="text-[var(--color-ink)]">{announcementDraft.trim()}</p>
+                </div>
+              )}
+
+              {isSuperAdmin && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyAction === 'announcement'}
+                    onClick={() => void handlePublishAnnouncement()}
+                    className="btn-motion btn-gold px-4 py-2 text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {busyAction === 'announcement' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Publish announcement</span>
+                  </button>
+                  {announcementDraft.trim() && (
+                    <button
+                      type="button"
+                      disabled={busyAction === 'announcement'}
+                      onClick={() => {
+                        setAnnouncementDraft('');
+                        setAnnouncementLevelDraft('OFF');
+                      }}
+                      className="btn-motion px-3 py-2 text-xs text-[var(--color-ink-secondary)] border border-[var(--color-line-strong)] rounded-xl cursor-pointer"
+                    >
+                      Clear draft
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Direct Google Sheets Synchronization Controls */}
@@ -1879,75 +3017,167 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--color-line)]">
-                    {data.subjectMaster.map((s) => (
-                      <tr key={s.courseCode}>
-                        <td className="py-2.5 pr-4 font-mono text-xs text-[var(--color-accent)] font-semibold">
-                          {s.courseCode}
-                        </td>
-                        <td className="py-2.5 pr-4 text-xs text-[var(--color-ink)]">{s.officialCourseName}</td>
-                        <td className="py-2.5 pr-4 font-mono text-xs text-[var(--color-ink-secondary)]">
-                          {s.semester || 'ALL'}
-                        </td>
-                        <td className="py-2.5 pr-4 font-mono text-xs text-[var(--color-ink-muted)]">{s.courseType}</td>
-                        <td className="py-2.5 pr-4">
-                          <input
-                            type="text"
-                            disabled={!isSuperAdmin}
-                            placeholder="Unconfirmed"
-                            value={creditsDrafts[s.courseCode] || ''}
-                            onChange={(e) =>
-                              setCreditsDrafts((prev) => ({ ...prev, [s.courseCode]: e.target.value }))
-                            }
-                            className="w-24 min-h-[34px] rounded border border-[var(--color-line-strong)] px-2 text-xs font-mono disabled:bg-[var(--color-canvas)]"
-                          />
-                        </td>
-                        {isSuperAdmin && (
-                          <td className="py-2.5 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busyAction !== null}
-                                onClick={async () => {
-                                  setBusyAction(`credits:${s.courseCode}`);
-                                  try {
-                                    await updateSubjectCredits(s, creditsDrafts[s.courseCode] || '', user.uid);
-                                    notify('ok', `Updated credits for ${s.courseCode}.`);
-                                    await loadData();
-                                  } catch (err) {
-                                    notify('err', err instanceof Error ? err.message : `Failed to update credits for ${s.courseCode}.`);
-                                  } finally {
-                                    setBusyAction(null);
-                                  }
-                                }}
-                                className="px-2.5 py-1 text-xs font-medium text-[var(--color-accent)] border border-[var(--color-accent-border)] rounded disabled:opacity-50 cursor-pointer"
-                              >
-                                {busyAction === `credits:${s.courseCode}` ? 'Saving…' : 'Save'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyAction !== null}
-                                onClick={async () => {
-                                  setBusyAction(`delete_subject:${s.courseCode}`);
-                                  try {
-                                    await deleteSubjectMasterEntry(s.courseCode);
-                                    notify('ok', `Removed ${s.courseCode} from subject master.`);
-                                    await loadData();
-                                  } catch (err) {
-                                    notify('err', err instanceof Error ? err.message : `Failed to remove ${s.courseCode}.`);
-                                  } finally {
-                                    setBusyAction(null);
-                                  }
-                                }}
-                                className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-bad)] disabled:opacity-50 cursor-pointer"
-                                aria-label={`Delete ${s.courseCode}`}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                    {data.subjectMaster.map((s) => {
+                      const isEditingSubj = editingSubjectCode === s.courseCode;
+                      return (
+                        <tr key={s.courseCode} className={isEditingSubj ? 'bg-[var(--color-accent-soft)]/30' : ''}>
+                          <td className="py-2.5 pr-4 font-mono text-xs text-[var(--color-accent)] font-semibold whitespace-nowrap">
+                            {s.courseCode}
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                          <td className="py-2.5 pr-4 text-xs text-[var(--color-ink)]">
+                            {isEditingSubj ? (
+                              <div className="space-y-1.5 min-w-[200px]">
+                                <input
+                                  type="text"
+                                  value={subjectDraft.officialCourseName}
+                                  onChange={(e) => setSubjectDraft((d) => ({ ...d, officialCourseName: e.target.value }))}
+                                  className="w-full min-h-[32px] rounded border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2 text-xs text-[var(--color-ink)]"
+                                />
+                                <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--color-ink-secondary)] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={subjectDraft.activeForCollection}
+                                    onChange={(e) => setSubjectDraft((d) => ({ ...d, activeForCollection: e.target.checked }))}
+                                    className="accent-[var(--color-accent)]"
+                                  />
+                                  <span>Active for collection</span>
+                                </label>
+                              </div>
+                            ) : (
+                              <span>
+                                {s.officialCourseName}
+                                {!s.activeForCollection && (
+                                  <span className="ml-2 font-mono text-[11px] text-[var(--color-warn)]">(inactive)</span>
+                                )}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono text-xs text-[var(--color-ink-secondary)]">
+                            {isEditingSubj ? (
+                              <select
+                                value={subjectDraft.semester}
+                                onChange={(e) => setSubjectDraft((d) => ({ ...d, semester: e.target.value as SemesterCode | 'ALL' }))}
+                                className="min-h-[32px] rounded border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-1.5 text-xs font-mono text-[var(--color-ink)]"
+                              >
+                                <option value="ALL">ALL</option>
+                                {SEMESTER_OPTIONS.map((sem) => (
+                                  <option key={sem} value={sem}>
+                                    {sem}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              s.semester || 'ALL'
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono text-xs text-[var(--color-ink-muted)]">{s.courseType}</td>
+                          <td className="py-2.5 pr-4">
+                            {isEditingSubj ? (
+                              <input
+                                type="text"
+                                placeholder="Credits"
+                                value={subjectDraft.officialCredits}
+                                onChange={(e) => setSubjectDraft((d) => ({ ...d, officialCredits: e.target.value }))}
+                                className="w-24 min-h-[32px] rounded border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2 text-xs font-mono text-[var(--color-ink)]"
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                disabled={!isSuperAdmin}
+                                placeholder="Unconfirmed"
+                                value={creditsDrafts[s.courseCode] || ''}
+                                onChange={(e) =>
+                                  setCreditsDrafts((prev) => ({ ...prev, [s.courseCode]: e.target.value }))
+                                }
+                                className="w-24 min-h-[34px] rounded border border-[var(--color-line-strong)] px-2 text-xs font-mono disabled:bg-[var(--color-canvas)]"
+                              />
+                            )}
+                          </td>
+                          {isSuperAdmin && (
+                            <td className="py-2.5 text-right whitespace-nowrap">
+                              {isEditingSubj ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => void handleSaveInlineSubject(s)}
+                                    className="btn-motion btn-gold px-2.5 py-1 text-xs rounded cursor-pointer disabled:opacity-50"
+                                  >
+                                    {busyAction === `inline_subject:${s.courseCode}` ? 'Saving…' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingSubjectCode(null)}
+                                    className="px-2 py-1 text-xs text-[var(--color-ink-secondary)] border border-[var(--color-line-strong)] rounded cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={async () => {
+                                      setBusyAction(`credits:${s.courseCode}`);
+                                      try {
+                                        await updateSubjectCredits(s, creditsDrafts[s.courseCode] || '', user.uid);
+                                        notify('ok', `Updated credits for ${s.courseCode}.`);
+                                        await loadData();
+                                      } catch (err) {
+                                        notify('err', err instanceof Error ? err.message : `Failed to update credits for ${s.courseCode}.`);
+                                      } finally {
+                                        setBusyAction(null);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 text-xs font-medium text-[var(--color-accent)] border border-[var(--color-accent-border)] rounded disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {busyAction === `credits:${s.courseCode}` ? 'Saving…' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => {
+                                      setEditingSubjectCode(s.courseCode);
+                                      setSubjectDraft({
+                                        officialCourseName: s.officialCourseName,
+                                        semester: s.semester || 'ALL',
+                                        officialCredits: creditsDrafts[s.courseCode] ?? s.officialCredits ?? '',
+                                        activeForCollection: s.activeForCollection,
+                                      });
+                                    }}
+                                    className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-accent)] disabled:opacity-50 cursor-pointer"
+                                    aria-label={`Edit ${s.courseCode}`}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={async () => {
+                                      setBusyAction(`delete_subject:${s.courseCode}`);
+                                      try {
+                                        await deleteSubjectMasterEntry(s.courseCode);
+                                        notify('ok', `Removed ${s.courseCode} from subject master.`);
+                                        await loadData();
+                                      } catch (err) {
+                                        notify('err', err instanceof Error ? err.message : `Failed to remove ${s.courseCode}.`);
+                                      } finally {
+                                        setBusyAction(null);
+                                      }
+                                    }}
+                                    className="p-1.5 text-[var(--color-ink-muted)] hover:text-[var(--color-bad)] disabled:opacity-50 cursor-pointer"
+                                    aria-label={`Delete ${s.courseCode}`}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2327,37 +3557,269 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
             className="w-full max-w-2xl bg-[var(--color-surface)] h-full overflow-y-auto border-l border-[var(--color-line)] p-5 sm:p-6 space-y-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-4 border-b border-[var(--color-line)] pb-4">
-              <div className="space-y-1">
-                <p className="font-mono text-xs text-[var(--color-accent)] tabular-nums">
-                  {selectedRow.roster.registerNumberText}
-                  {selectedRow.semester ? ` · Sem ${selectedRow.semester}` : ''}
-                  {selectedRow.roster.isSyntheticSample ? ' · SYNTHETIC SAMPLE' : ''}
-                </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--color-ink)]">
-                  {selectedRow.roster.officialName}
-                </h2>
-                <p className="text-xs text-[var(--color-ink-secondary)]">
-                  {selectedRow.roster.collegeEmailLowercase} · {selectedRow.roster.identityStatus}
-                </p>
+            <div className="space-y-4 border-b border-[var(--color-line)] pb-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="font-mono text-xs text-[var(--color-accent)] tabular-nums">
+                    {selectedRow.roster.registerNumberText}
+                    {selectedRow.semester ? ` · Sem ${selectedRow.semester}` : ''}
+                    {selectedRow.roster.isSyntheticSample ? ' · SYNTHETIC SAMPLE' : ''}
+                  </p>
+                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[var(--color-ink)]">
+                    {selectedRow.roster.officialName}
+                  </h2>
+                  <p className="text-xs text-[var(--color-ink-secondary)]">
+                    {selectedRow.roster.collegeEmailLowercase} · {selectedRow.roster.identityStatus}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRowRef(null);
+                    setInspectedSubmissionId(null);
+                  }}
+                  className="btn-motion p-2 rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-ink)] cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+                  aria-label="Close drawer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedRowRef(null);
-                  setInspectedSubmissionId(null);
-                }}
-                className="btn-motion p-2 rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-ink)] cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
-                aria-label="Close drawer"
-              >
-                <X className="h-5 w-5" />
-              </button>
+
+              {/* Quick Actions & Prev/Next Student Navigation */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextToClipboard(selectedRow.roster.collegeEmailLowercase);
+                      if (ok) {
+                        setDrawerEmailCopied(true);
+                        notify('ok', `Copied ${selectedRow.roster.collegeEmailLowercase}`);
+                        window.setTimeout(() => setDrawerEmailCopied(false), 1800);
+                      }
+                    }}
+                    className="btn-motion px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] bg-[var(--color-canvas)] border border-[var(--color-line-strong)] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {drawerEmailCopied ? <Check className="h-3.5 w-3.5 text-[var(--color-ok)]" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{drawerEmailCopied ? 'Copied email' : 'Copy email'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintTarget({ kind: 'student', row: selectedRow })}
+                    className="btn-motion px-3 py-1.5 text-xs font-medium text-[var(--color-accent)] bg-[var(--color-accent-soft)] border border-[var(--color-accent-border)] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>Print report</span>
+                  </button>
+                </div>
+
+                {selectedRowIdx >= 0 && filteredRows.length > 1 && (
+                  <div className="flex items-center gap-1.5 text-xs font-mono tabular-nums text-[var(--color-ink-muted)]">
+                    <button
+                      type="button"
+                      disabled={selectedRowIdx <= 0}
+                      onClick={() => navigateDrawerStudent(-1)}
+                      className="btn-motion p-1.5 rounded-lg border border-[var(--color-line-strong)] hover:text-[var(--color-ink)] disabled:opacity-35 cursor-pointer"
+                      aria-label="Previous student (Alt+Left)"
+                      title="Previous student (Alt+Left)"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span>
+                      {selectedRowIdx + 1}/{filteredRows.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={selectedRowIdx >= filteredRows.length - 1}
+                      onClick={() => navigateDrawerStudent(1)}
+                      className="btn-motion p-1.5 rounded-lg border border-[var(--color-line-strong)] hover:text-[var(--color-ink)] disabled:opacity-35 cursor-pointer"
+                      aria-label="Next student (Alt+Right)"
+                      title="Next student (Alt+Right)"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {selectedRow.latest && (
+                <SlidingTabs<'details' | 'subjects' | 'diff'>
+                  ariaLabel="Drawer view mode"
+                  value={drawerMode}
+                  onChange={setDrawerMode}
+                  items={[
+                    { id: 'details', label: 'Details' },
+                    ...(canCorrect
+                      ? [{ id: 'subjects' as const, label: `Manage Subjects (${selectedRow.subjects.length})` }]
+                      : []),
+                    { id: 'diff', label: `Compare (${selectedStudentHistory.length})` },
+                  ]}
+                />
+              )}
             </div>
+
+            {/* Private Browser-Only Follow-Up Notes */}
+            <section className="rounded-xl border border-[var(--color-line)] bg-[var(--color-canvas)]/70 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
+                  <StickyNote className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+                  <span>Private admin follow-up</span>
+                </h3>
+                <span className="text-[10px] font-mono text-[var(--color-ink-muted)]">
+                  Saved on this browser · private to you
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--color-ink-secondary)]">
+                {[
+                  { key: 'pdfVerified' as const, label: 'PDF verified' },
+                  { key: 'contacted' as const, label: 'Contacted' },
+                  { key: 'resolved' as const, label: 'Resolved' },
+                ].map((cb) => (
+                  <label key={cb.key} className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(notesMap[selectedRow.roster.registerNumberText]?.[cb.key])}
+                      onChange={(e) =>
+                        updateStudentNote(selectedRow.roster.registerNumberText, { [cb.key]: e.target.checked })
+                      }
+                      className="accent-[var(--color-accent)]"
+                    />
+                    <span>{cb.label}</span>
+                  </label>
+                ))}
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Private reminder note (never visible to students)…"
+                value={notesMap[selectedRow.roster.registerNumberText]?.note || ''}
+                onChange={(e) =>
+                  updateStudentNote(selectedRow.roster.registerNumberText, { note: e.target.value })
+                }
+                className="w-full rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-ink)]"
+              />
+            </section>
 
             {!selectedRow.latest ? (
               <p className="text-sm text-[var(--color-ink-secondary)]">
                 This student has no committed submission yet.
               </p>
+            ) : drawerMode === 'subjects' && canCorrect ? (
+              <StudentSubjectEditor
+                row={selectedRow}
+                subjectMaster={data.subjectMaster}
+                adminUser={user}
+                onCommitted={async (newSubId, revNo, summary) => {
+                  setInspectedSubmissionId(newSubId);
+                  notify('ok', `Committed revision r${revNo}: ${summary}`);
+                  await loadData();
+                }}
+                onError={(msg) => notify('err', msg)}
+              />
+            ) : drawerMode === 'diff' ? (
+              <div className="space-y-4">
+                {selectedStudentHistory.length < 2 ? (
+                  <div className="rounded-xl border border-dashed border-[var(--color-line)] p-8 text-center space-y-1.5">
+                    <GitCompare className="h-5 w-5 text-[var(--color-ink-muted)] mx-auto" />
+                    <p className="text-sm font-medium text-[var(--color-ink)]">Only one revision recorded</p>
+                    <p className="text-xs text-[var(--color-ink-muted)]">
+                      Side-by-side comparison activates automatically once this student submits a revision or an admin commits a correction.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="text-[var(--color-ink-muted)]">Base revision (Before)</span>
+                        <select
+                          value={diffBaseId}
+                          onChange={(e) => setDiffBaseId(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2.5 font-mono text-xs text-[var(--color-ink)]"
+                        >
+                          {selectedStudentHistory.map((h) => {
+                            const semLabel =
+                              data.summaries.find((s) => s.submissionId === h.submissionId)?.semester || h.semester || '';
+                            return (
+                              <option key={h.submissionId} value={h.submissionId}>
+                                {semLabel ? `Sem ${semLabel} · ` : ''}r{h.revisionNo} · {h.submissionType}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[var(--color-ink-muted)]">Compare revision (After)</span>
+                        <select
+                          value={diffTargetId}
+                          onChange={(e) => setDiffTargetId(e.target.value)}
+                          className="w-full min-h-[38px] rounded-xl border border-[var(--color-line-strong)] bg-[var(--color-canvas)] px-2.5 font-mono text-xs text-[var(--color-ink)]"
+                        >
+                          {selectedStudentHistory.map((h) => {
+                            const semLabel =
+                              data.summaries.find((s) => s.submissionId === h.submissionId)?.semester || h.semester || '';
+                            return (
+                              <option key={h.submissionId} value={h.submissionId}>
+                                {semLabel ? `Sem ${semLabel} · ` : ''}r{h.revisionNo} · {h.submissionType}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono tabular-nums text-[var(--color-ink-secondary)]">
+                        {revisionDiffEntries.filter((e) => e.changed).length} field change(s) detected
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-[var(--color-ink-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={diffChangedOnly}
+                          onChange={(e) => setDiffChangedOnly(e.target.checked)}
+                          className="accent-[var(--color-accent)]"
+                        />
+                        <span>Show changed only</span>
+                      </label>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-[var(--color-line)]">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--color-line)] bg-[var(--color-canvas)] text-[var(--color-ink-muted)]">
+                            <th className="px-3 py-2.5 font-medium">Field</th>
+                            <th className="px-3 py-2.5 font-medium">Before</th>
+                            <th className="px-3 py-2.5 font-medium">After</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--color-line)] font-mono">
+                          {revisionDiffEntries
+                            .filter((e) => !diffChangedOnly || e.changed)
+                            .map((entry) => (
+                              <tr
+                                key={entry.fieldKey}
+                                className={entry.changed ? 'bg-[var(--color-accent-soft)]/45' : ''}
+                              >
+                                <td className="px-3 py-2 text-[var(--color-ink)]">
+                                  <p>{entry.label}</p>
+                                  {entry.adminReason && (
+                                    <p className="font-sans text-[11px] text-[var(--color-warn)] mt-0.5">
+                                      Admin reason: {entry.adminReason}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className={`px-3 py-2 ${entry.changed ? 'text-[var(--color-bad)] line-through opacity-80' : 'text-[var(--color-ink-muted)]'}`}>
+                                  {entry.beforeValue}
+                                </td>
+                                <td className={`px-3 py-2 font-semibold ${entry.changed ? 'text-[var(--color-ok)]' : 'text-[var(--color-ink-secondary)]'}`}>
+                                  {entry.afterValue}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
             ) : (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -2557,6 +4019,36 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
         </motion.div>
       )}
       </AnimatePresence>
+
+      {/* Custom Scoped Export Builder Modal */}
+      {data && (
+        <CustomExportModal
+          open={showCustomExportModal}
+          onClose={() => setShowCustomExportModal(false)}
+          semesterFilter={semesterFilter}
+          filteredRows={filteredRows}
+          semesterRows={scopedDerivedRows}
+          allRows={data.derivedRows}
+          subjectMaster={data.subjectMaster}
+          defaultIncludeSynthetic={includeSynthetic}
+          onExported={(summaryText) => notify('ok', summaryText)}
+        />
+      )}
+
+      {/* Printable Light-Paper Report Preview Modal (Class Summary / Individual Student) */}
+      {data && (
+        <PrintableReportModal
+          target={printTarget}
+          onClose={() => setPrintTarget(null)}
+          semesterFilter={semesterFilter}
+          analytics={analytics}
+          derivedRows={visibleDerivedRows}
+          allHistory={data.history}
+          allSummaries={data.summaries}
+          allResults={data.results}
+          displayTimezone={displayTz}
+        />
+      )}
     </div>
   );
 }
