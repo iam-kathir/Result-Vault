@@ -1,7 +1,28 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
-import { Bell, Loader2, LogOut, Music, ShieldAlert, Snowflake, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  Copy,
+  ExternalLink,
+  Loader2,
+  LogOut,
+  Music,
+  ShieldAlert,
+  Snowflake,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 const AdminConsole = lazy(() =>
   import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole }))
@@ -27,6 +48,12 @@ import {
 } from './lib/firestoreService';
 import { clearSheetsAccessToken } from './lib/googleSheetsSync';
 import { clearGmailAccessToken } from './lib/gmailReminderService';
+import { copyTextToClipboard } from './lib/adminAnalytics';
+import {
+  detectBrowserEnvironment,
+  formatFriendlyAuthError,
+  FriendlyAuthError,
+} from './lib/browserCompat';
 import {
   getHolidaySoundTheme,
   HOLIDAY_SOUND_THEME_LABELS,
@@ -44,6 +71,10 @@ function PortalShell() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorMeta, setAuthErrorMeta] = useState<FriendlyAuthError | null>(null);
+  const browserEnv = useMemo(() => detectBrowserEnvironment(), []);
+  const [inAppBannerDismissed, setInAppBannerDismissed] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const [access, setAccess] = useState<ResolvedAccess | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -144,6 +175,14 @@ function PortalShell() {
       setFirebaseUser(u);
       setAuthReady(true);
     });
+    // Complete redirect-based sign-in used as fallback on iPhone/iPad & locked-down browsers
+    getRedirectResult(auth).catch((err) => {
+      const friendly = formatFriendlyAuthError(err);
+      if (friendly.code !== 'auth/no-auth-event') {
+        setAuthError(friendly.message);
+        setAuthErrorMeta(friendly);
+      }
+    });
     return unsub;
   }, []);
 
@@ -202,14 +241,55 @@ function PortalShell() {
     }
   }, [authReady, firebaseUser, loadAuthenticatedContext]);
 
+  const handleCopyAppLink = async () => {
+    const url = typeof window !== 'undefined' ? window.location.href : '';
+    if (!url) return;
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    }
+  };
+
+  const handleSignInRedirect = async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    setAuthErrorMeta(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const friendly = formatFriendlyAuthError(err);
+      setAuthError(friendly.message);
+      setAuthErrorMeta(friendly);
+      setSigningIn(false);
+    }
+  };
+
   const handleSignIn = async () => {
     setSigningIn(true);
     setAuthError(null);
+    setAuthErrorMeta(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in was cancelled or blocked.';
-      setAuthError(msg);
+      const friendly = formatFriendlyAuthError(err);
+      // Automatically fall back to redirect when pop-ups are blocked by iOS/Safari/content blockers
+      if (
+        friendly.code === 'auth/popup-blocked' ||
+        friendly.code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirErr) {
+          const redirFriendly = formatFriendlyAuthError(redirErr);
+          setAuthError(redirFriendly.message);
+          setAuthErrorMeta(redirFriendly);
+          return;
+        }
+      }
+      setAuthError(friendly.message);
+      setAuthErrorMeta(friendly);
     } finally {
       setSigningIn(false);
     }
@@ -264,7 +344,7 @@ function PortalShell() {
 
   return (
     <MotionConfig reducedMotion={effectsEnabled ? 'never' : 'user'}>
-      <div className="relative min-h-screen flex flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]">
+      <div className="relative min-h-screen min-h-dvh flex flex-col bg-[var(--color-canvas)] text-[var(--color-ink)]">
         <AmbientAtmosphere effectsEnabled={effectsEnabled} />
         <WinterMagicCanvas
           enabled={effectsEnabled}
@@ -279,7 +359,7 @@ function PortalShell() {
         />
 
         {/* Smoked-Glass Midnight Pine Top Navigation */}
-        <header className="sticky top-0 z-40 border-b border-[var(--color-line)] bg-[#050E0B]/72 backdrop-blur-xl">
+        <header className="sticky top-0 z-40 pt-safe border-b border-[var(--color-line)] bg-[#050E0B]/72 backdrop-blur-xl">
           <div aria-hidden="true" className={`${effectsEnabled ? 'fairy-garland-line' : 'bg-[var(--color-accent-border)]'} h-[2px] w-full opacity-90`} />
           <div className="mx-auto max-w-[1440px] px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
             <a
@@ -365,6 +445,39 @@ function PortalShell() {
           <FairyBulbGarland enabled={effectsEnabled} />
         </div>
 
+        {/* Friendly notice for embedded in-app browsers (Gmail / WhatsApp / Instagram on iPhone) */}
+        {browserEnv.isInAppBrowser && !inAppBannerDismissed && !firebaseUser && (
+          <div className="relative z-30 border-b border-[var(--color-warn-border)] bg-[var(--color-warn-soft)] px-4 py-2.5 text-xs text-[var(--color-ink)]">
+            <div className="mx-auto max-w-[1440px] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ExternalLink className="h-3.5 w-3.5 text-[var(--color-warn)] shrink-0" />
+                <p className="leading-snug">
+                  Opened in {browserEnv.inAppName}. For smooth Google sign-in on iPhone/iPad, tap{' '}
+                  <strong className="font-semibold">Open in Safari</strong> (or copy the link).
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAppLink()}
+                  className="btn-motion inline-flex items-center gap-1 rounded-lg border border-[var(--color-warn-border)] bg-[#050E0B]/70 px-2.5 py-1 text-[11px] font-medium text-[var(--color-warn)] cursor-pointer"
+                >
+                  {linkCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{linkCopied ? 'Copied' : 'Copy link'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss browser notice"
+                  onClick={() => setInAppBannerDismissed(true)}
+                  className="p-1 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Animated Main Viewport */}
         <div className="relative z-10 flex-1">
           {firebaseUser && access?.adminRole && access?.roster && (
@@ -408,8 +521,15 @@ function PortalShell() {
               >
                 <LandingView
                   onSignIn={() => void handleSignIn()}
+                  onSignInRedirect={() => void handleSignInRedirect()}
+                  onCopyLink={() => void handleCopyAppLink()}
+                  linkCopied={linkCopied}
                   signingIn={signingIn}
                   authError={authError}
+                  suggestRedirect={Boolean(authErrorMeta?.suggestRedirect)}
+                  suggestExternalBrowser={Boolean(authErrorMeta?.suggestExternalBrowser || browserEnv.isInAppBrowser)}
+                  inAppBrowserName={browserEnv.inAppName}
+                  isAppleMobile={browserEnv.isAppleMobile}
                   deadlineLabel={deadlineLabel}
                   collectionOpen={gates.productionOpenForStudent}
                   hasValidDeadline={gates.hasValidDeadline}

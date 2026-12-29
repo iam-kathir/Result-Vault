@@ -53,16 +53,51 @@ export async function requestGmailSendToken(forcePrompt = false): Promise<string
 }
 
 /**
- * Detects URLs, domains, or app brand names so admins can keep reminder emails
- * strictly personal and holiday-themed with zero website links.
+ * Validates that an editable application link uses http:// or https:// so emails always contain a safe clickable URL.
  */
-export function detectLinkOrSiteName(text: string): string | null {
-  if (/https?:\/\/|www\./i.test(text)) return 'Contains a website URL';
-  if (/\.(app|com|edu|in|org|net|io)\b/i.test(text.replace(/@cit\.edu\.in/gi, ''))) {
-    return 'Contains a website domain name';
+export function isValidHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
   }
-  if (/result\s*vault/i.test(text)) return 'Contains the portal brand name ("Result Vault")';
-  return null;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function buildHtmlEmailBody(plainText: string): string {
+  const urlPattern = /https?:\/\/[^\s<>]+/gi;
+  let result = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = urlPattern.exec(plainText)) !== null) {
+    result += escapeHtml(plainText.slice(lastIndex, match.index));
+    const rawUrl = match[0].replace(/[.,;:!?)]+$/, '');
+    const trailing = match[0].slice(rawUrl.length);
+    if (isValidHttpUrl(rawUrl)) {
+      const safeHref = escapeHtml(rawUrl);
+      result += `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color:#0b57d0;text-decoration:underline;font-weight:600;">${safeHref}</a>`;
+    } else {
+      result += escapeHtml(rawUrl);
+    }
+    if (trailing) result += escapeHtml(trailing);
+    lastIndex = match.index + match[0].length;
+  }
+  result += escapeHtml(plainText.slice(lastIndex));
+
+  const htmlLines = result.replace(/\r?\n/g, '<br>');
+  return `<!DOCTYPE html><html><body style="margin:0;padding:12px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#111827;">${htmlLines}</body></html>`;
 }
 
 function sanitizeHeader(val: string): string {
@@ -100,14 +135,29 @@ export async function sendPersonalizedGmail(params: {
     throw new Error(`Invalid recipient email: ${params.to}`);
   }
 
+  const boundary = `rv_boundary_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const plainPart = params.body.replace(/\r?\n/g, '\r\n');
+  const htmlPart = buildHtmlEmailBody(params.body);
+
   const mime = [
     `To: ${recipient}`,
     `Subject: ${encodeSubjectRfc2047(params.subject)}`,
     'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: 8bit',
     '',
-    params.body.replace(/\r?\n/g, '\r\n'),
+    plainPart,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    htmlPart,
+    '',
+    `--${boundary}--`,
   ].join('\r\n');
 
   const res = await fetch(GMAIL_SEND_ENDPOINT, {

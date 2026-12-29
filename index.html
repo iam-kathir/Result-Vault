@@ -2,7 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Result Vault" />
     <title>Result Vault – Holiday Portal &amp; Semester Check</title>
     <meta name="description" content="A warm, friendly place to check your marksheet right in your browser, save clean semester copies, and share seasonal New Year wishes with everyone." />
     <meta property="og:site_name" content="Result Vault" />
@@ -34,6 +40,11 @@
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,SOFT,wght@0,9..144,100,400..700;1,9..144,100,400..600&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body>
+    <noscript>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#050e0b;color:#faf3e4;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
+        <p>Please enable JavaScript (or open this link in Safari / Chrome) to use Result Vault.</p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

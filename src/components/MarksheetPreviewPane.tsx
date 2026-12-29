@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -8,15 +9,30 @@ import {
   RefreshCw,
   RotateCw,
   Sparkles,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+
+export interface PreviewQueueItem {
+  id: string;
+  fileName: string;
+  thumbnailUrl: string | null;
+  status: 'queued' | 'processing' | 'done' | 'error';
+  rotationDeg: number;
+}
 
 interface Props {
   file: File | null;
   enhancedPreviewUrl?: string | null;
   onRotateAndRescan?: (rotationDeg: number) => void;
   rescanning?: boolean;
+  items?: PreviewQueueItem[];
+  activeItemId?: string | null;
+  onSelectItem?: (id: string) => void;
+  onRemoveItem?: (id: string) => void;
+  rotationDeg?: number;
+  onRotationChange?: (deg: number) => void;
 }
 
 export function MarksheetPreviewPane({
@@ -24,6 +40,12 @@ export function MarksheetPreviewPane({
   enhancedPreviewUrl = null,
   onRotateAndRescan,
   rescanning = false,
+  items = [],
+  activeItemId = null,
+  onSelectItem,
+  onRemoveItem,
+  rotationDeg,
+  onRotationChange,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -31,9 +53,18 @@ export function MarksheetPreviewPane({
   const [pageCount, setPageCount] = useState<number>(1);
   const [pageNo, setPageNo] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
-  const [rotation, setRotation] = useState<number>(0);
+  const [localRotation, setLocalRotation] = useState<number>(0);
   const [rendering, setRendering] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  const rotation = typeof rotationDeg === 'number' ? rotationDeg : localRotation;
+  const setRotation = (next: number) => {
+    if (onRotationChange) {
+      onRotationChange(next);
+    } else {
+      setLocalRotation(next);
+    }
+  };
 
   const isPdf = Boolean(
     file && (file.type.toLowerCase() === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))
@@ -43,9 +74,12 @@ export function MarksheetPreviewPane({
   useEffect(() => {
     setPageNo(1);
     setZoom(1);
-    setRotation(0);
+    if (typeof rotationDeg !== 'number') {
+      setLocalRotation(0);
+    }
     setError(null);
     setViewMode('original');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file]);
 
   // If enhanced preview clears, return to original
@@ -153,18 +187,90 @@ export function MarksheetPreviewPane({
         </div>
         <p className="text-sm font-medium text-[var(--color-ink)]">No marksheet loaded</p>
         <p className="text-xs text-[var(--color-ink-secondary)] leading-relaxed max-w-[34ch] mx-auto">
-          Select a PDF, JPG, or PNG to inspect it side-by-side. Files stay strictly in your browser.
+          Select a PDF, or one or more JPG/PNG screenshots to inspect side-by-side. Files stay strictly in your browser.
         </p>
       </div>
     );
   }
 
+  const activeIndex = items.findIndex((it) => it.id === activeItemId);
+
   return (
     <div className="luxury-card rounded-2xl overflow-hidden flex flex-col max-h-[78vh]">
+      {/* Multi-Screenshot Thumbnail Switcher */}
+      {items.length > 1 && (
+        <div
+          className="px-3 py-2.5 border-b border-[var(--color-line)] bg-[var(--color-canvas)]/90 flex items-center gap-2 overflow-x-auto no-scrollbar"
+          role="tablist"
+          aria-label="Uploaded screenshots"
+        >
+          {items.map((item, idx) => {
+            const isActive = item.id === activeItemId;
+            return (
+              <div key={item.id} className="relative shrink-0 group">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`View screenshot ${idx + 1}: ${item.fileName}`}
+                  onClick={() => onSelectItem?.(item.id)}
+                  className={`relative h-[52px] w-[52px] min-h-[44px] min-w-[44px] rounded-lg overflow-hidden border transition-all duration-150 cursor-pointer flex items-center justify-center bg-[#06120E] ${
+                    isActive
+                      ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/40 opacity-100'
+                      : 'border-[var(--color-line-strong)] opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  {item.thumbnailUrl ? (
+                    <img
+                      src={item.thumbnailUrl}
+                      alt={item.fileName}
+                      className="h-full w-full object-cover"
+                      style={{ transform: item.rotationDeg ? `rotate(${item.rotationDeg}deg)` : undefined }}
+                    />
+                  ) : (
+                    <FileText className="h-4 w-4 text-[var(--color-ink-muted)]" />
+                  )}
+                  <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-black/75 text-[9px] font-mono tabular-nums text-white leading-tight">
+                    {idx + 1}
+                  </span>
+                  {item.status === 'processing' && (
+                    <span className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--color-accent)]" />
+                    </span>
+                  )}
+                  {item.status === 'error' && (
+                    <span className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-bad)]" />
+                    </span>
+                  )}
+                </button>
+                {onRemoveItem && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveItem(item.id);
+                    }}
+                    aria-label={`Remove screenshot ${idx + 1}: ${item.fileName}`}
+                    title="Remove screenshot"
+                    className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[var(--color-surface-elevated)] border border-[var(--color-line-strong)] text-[var(--color-ink-secondary)] hover:text-[var(--color-bad)] hover:border-[var(--color-bad-border)] flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Toolbar */}
       <div className="px-3.5 py-2.5 border-b border-[var(--color-line)] bg-[var(--color-surface-elevated)] flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-[var(--color-ink)] truncate">{file.name}</p>
+          <p className="text-xs font-medium text-[var(--color-ink)] truncate">
+            {items.length > 1 && activeIndex >= 0 ? `${activeIndex + 1}/${items.length} · ` : ''}
+            {file.name}
+          </p>
           <p className="text-[10px] font-mono text-[var(--color-ink-muted)]">
             {viewMode === 'enhanced' ? 'Deskewed · Sauvola adaptive' : 'Original · Local only'}
           </p>
@@ -246,7 +352,7 @@ export function MarksheetPreviewPane({
           </button>
           <button
             type="button"
-            onClick={() => setRotation((r) => (r + 90) % 360)}
+            onClick={() => setRotation((rotation + 90) % 360)}
             className="btn-motion p-1.5 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-canvas)] text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] cursor-pointer"
             aria-label="Rotate 90 degrees"
             title="Rotate 90°"

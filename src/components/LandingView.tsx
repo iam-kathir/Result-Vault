@@ -2,7 +2,8 @@ import { useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
-import { AlertCircle, ArrowRight, CheckCircle2, FileSearch, Lock, Sparkles } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, CheckCircle2, Copy, FileSearch, Lock, Sparkles } from 'lucide-react';
+import { prefersReducedMotionSafe } from '../lib/browserCompat';
 import heroSceneImg from '../assets/images/holiday_hero_scene_1798112968931.jpg';
 import studentBannerImg from '../assets/images/holiday_student_banner_1798112970321.jpg';
 import { SemesterCode } from '../types/domain';
@@ -19,8 +20,15 @@ gsap.registerPlugin(ScrollTrigger, useGSAP);
 
 interface Props {
   onSignIn: () => void;
+  onSignInRedirect?: () => void;
+  onCopyLink?: () => void;
+  linkCopied?: boolean;
   signingIn: boolean;
   authError: string | null;
+  suggestRedirect?: boolean;
+  suggestExternalBrowser?: boolean;
+  inAppBrowserName?: string | null;
+  isAppleMobile?: boolean;
   deadlineLabel: string;
   collectionOpen: boolean;
   hasValidDeadline: boolean;
@@ -63,8 +71,15 @@ const FRIENDLY_STEPS = [
 
 export function LandingView({
   onSignIn,
+  onSignInRedirect,
+  onCopyLink,
+  linkCopied = false,
   signingIn,
   authError,
+  suggestRedirect = false,
+  suggestExternalBrowser = false,
+  inAppBrowserName = null,
+  isAppleMobile = false,
   deadlineLabel,
   collectionOpen,
   hasValidDeadline,
@@ -79,7 +94,7 @@ export function LandingView({
     () => {
       if (
         document.documentElement.dataset.effects !== 'on' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        prefersReducedMotionSafe()
       ) {
         return;
       }
@@ -197,11 +212,45 @@ export function LandingView({
               {authError && (
                 <div
                   role="alert"
-                  className="hero-reveal flex items-start gap-2.5 rounded-xl border border-[var(--color-bad-border)] bg-[var(--color-bad-soft)] px-4 py-3 text-sm text-[var(--color-bad)] max-w-xl"
+                  className="hero-reveal rounded-xl border border-[var(--color-bad-border)] bg-[var(--color-bad-soft)] px-4 py-3.5 text-sm text-[var(--color-bad)] max-w-xl space-y-3"
                 >
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{authError}</span>
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{authError}</span>
+                  </div>
+                  {(suggestRedirect || suggestExternalBrowser) && (
+                    <div className="flex flex-wrap items-center gap-2 pl-6">
+                      {suggestRedirect && onSignInRedirect && (
+                        <button
+                          type="button"
+                          disabled={signingIn}
+                          onClick={onSignInRedirect}
+                          className="btn-motion rounded-lg border border-[var(--color-accent-border)] bg-[#050E0B]/80 px-3 py-1.5 text-xs font-semibold text-[var(--color-accent)] hover:bg-[var(--color-accent-soft)] cursor-pointer disabled:opacity-60"
+                        >
+                          Sign in with redirect
+                        </button>
+                      )}
+                      {suggestExternalBrowser && onCopyLink && (
+                        <button
+                          type="button"
+                          onClick={onCopyLink}
+                          className="btn-motion inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-line-strong)] bg-[#050E0B]/80 px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent-border)] cursor-pointer"
+                        >
+                          {linkCopied ? <Check className="h-3.5 w-3.5 text-[var(--color-ok)]" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span>{linkCopied ? 'Link copied' : 'Copy link for Safari/Chrome'}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
+              )}
+
+              {(inAppBrowserName || (isAppleMobile && !authError)) && (
+                <p className="hero-reveal text-xs text-[var(--color-ink-muted)] max-w-xl">
+                  {inAppBrowserName
+                    ? `On iPhone/iPad inside ${inAppBrowserName}? If Google sign-in is blocked, copy this link and open it directly in Safari.`
+                    : 'Using Safari on iPhone/iPad? If sign-in pop-ups are blocked, turn off Private Browsing or allow pop-ups for this site.'}
+                </p>
               )}
 
               {effectsEnabled && (

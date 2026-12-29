@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { motion, useScroll, useSpring } from 'framer-motion';
+import { prefersReducedMotionSafe } from '../lib/browserCompat';
 
 /**
  * Brand Motion Identity Constants:
@@ -74,7 +75,7 @@ export function HolidayConfettiBurst({ triggerKey }: { triggerKey: string }) {
     if (
       typeof window === 'undefined' ||
       (document.documentElement.dataset.effects !== 'on' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        prefersReducedMotionSafe())
     ) {
       return;
     }

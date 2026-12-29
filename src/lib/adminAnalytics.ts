@@ -349,6 +349,9 @@ export function computePendingStudents(
   return pending.sort((a, b) => a.registerNumberText.localeCompare(b.registerNumberText));
 }
 
+export const DEFAULT_REMINDER_APP_URL =
+  'https://ais-pre-oj6qzasjgaokmskg6s6nyn-703134015586.asia-southeast1.run.app';
+
 export type ReminderTemplateId = 'gentle' | 'linked' | 'final';
 
 export const REMINDER_TEMPLATES: Record<
@@ -356,22 +359,22 @@ export const REMINDER_TEMPLATES: Record<
   { label: string; description: string; subject: string; body: string }
 > = {
   gentle: {
-    label: 'Friendly holiday reminder',
-    description: 'Warm nudge for the whole pending list',
-    subject: 'Gentle reminder — Semester {{semester}} marksheet details',
-    body: 'Warm season’s greetings, {{name}}!\n\nJust a kind reminder that your Semester {{semester}} marksheet submission ({{regNo}}) is still pending.{{deadlineClause}} If you are waiting on any previous revaluation grade or CGPA, you can type NA, NR, or PENDING directly and submit now.\n\nPlease reply to this email if you need any help.\nWarm regards & happy holidays!',
+    label: 'Friendly',
+    description: 'Short reminder for all pending students',
+    subject: 'Pending: Semester {{semester}} marksheet',
+    body: 'Hi {{name}} ({{regNo}}),\nYour Semester {{semester}} marksheet submission is still pending.{{deadlineClause}}\nPlease submit it here: {{appLink}}',
   },
   linked: {
-    label: 'Signed-in follow-up',
-    description: 'For classmates who logged in but did not finish',
-    subject: 'Quick follow-up — please finish your Semester {{semester}} entry',
-    body: 'Hi {{name}},\n\nHope you are having a wonderful holiday season! It looks like you signed in earlier with {{email}}, but your Semester {{semester}} marksheet details ({{regNo}}) are not submitted yet.{{deadlineClause}}\n\nKindly complete the final confirmation step when you have a moment (if any earlier GPA/CGPA is still awaiting revaluation results, you can enter NA, NR, or PENDING).\n\nThank you & warm wishes!',
+    label: 'Signed in',
+    description: 'For students who logged in but did not finish',
+    subject: 'Finish your Semester {{semester}} submission',
+    body: 'Hi {{name}} ({{regNo}}),\nYou signed in earlier, but your Semester {{semester}} submission is not complete yet.{{deadlineClause}}\nPlease finish it here: {{appLink}}',
   },
   final: {
-    label: 'Final deadline push',
-    description: 'Short urgent reminder before closing collection',
-    subject: 'Action needed — Semester {{semester}} marksheet pending ({{regNo}})',
-    body: 'Hi {{name}} ({{regNo}}),\n\nThis is a final reminder that your Semester {{semester}} marksheet entry is still pending.{{deadlineClause}} Kindly submit your details right away so our class records are complete before we wrap up.\n\nReply anytime if you hit any issue. Wishing you a great holiday ahead!',
+    label: 'Final',
+    description: 'Urgent short reminder before closing',
+    subject: 'Final reminder: Semester {{semester}} marksheet',
+    body: 'Hi {{name}} ({{regNo}}),\nFinal reminder — your Semester {{semester}} marksheet is still pending.{{deadlineClause}}\nSubmit now: {{appLink}}',
   },
 };
 
@@ -385,18 +388,21 @@ export function renderReminderText(
     deadlineDate: Date | null;
     displayTimezone: string;
     pendingCount: number;
+    appLink?: string;
   }
 ): string {
   const deadlineClause = params.deadlineDate
-    ? ` Kindly complete it before ${formatUtcInTimezone(params.deadlineDate, params.displayTimezone)}.`
+    ? ` Due: ${formatUtcInTimezone(params.deadlineDate, params.displayTimezone)}.`
     : '';
+  const linkValue = (params.appLink ?? DEFAULT_REMINDER_APP_URL).trim();
   return template
-    .replaceAll('{{name}}', params.name || 'everyone')
+    .replaceAll('{{name}}', params.name || 'Student')
     .replaceAll('{{regNo}}', params.regNo || '')
     .replaceAll('{{email}}', params.email || '')
     .replaceAll('{{semester}}', params.semester || 'current')
     .replaceAll('{{count}}', String(params.pendingCount))
     .replaceAll('{{deadlineClause}}', deadlineClause)
+    .replaceAll('{{appLink}}', linkValue)
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
@@ -405,13 +411,16 @@ export function buildGroupRollCallMessage(
   pending: PendingStudentEntry[],
   semester: string,
   deadlineDate: Date | null,
-  displayTimezone: string
+  displayTimezone: string,
+  appLink: string = DEFAULT_REMINDER_APP_URL
 ): string {
   const deadlineLine = deadlineDate
-    ? `\nDeadline: ${formatUtcInTimezone(deadlineDate, displayTimezone)}`
+    ? `\nDue: ${formatUtcInTimezone(deadlineDate, displayTimezone)}`
     : '';
   const listLines = pending.map((p, idx) => `${idx + 1}. ${p.officialName} (${p.registerNumberText})`);
-  return `Season’s greetings! Semester ${semester || 'current'} Pending Submissions (${pending.length}):${deadlineLine}\n\n${listLines.join('\n')}\n\nKindly submit your verified marksheet details at the earliest. If earlier revaluation results are not announced yet, you may enter NA, NR, or PENDING. Happy holidays!`;
+  const cleanLink = appLink.trim();
+  const linkLine = cleanLink ? `\n\nSubmit here: ${cleanLink}` : '';
+  return `Semester ${semester || 'current'} Pending (${pending.length}):${deadlineLine}\n\n${listLines.join('\n')}${linkLine}`;
 }
 
 export function computeRevisionDiff(params: {

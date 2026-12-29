@@ -51,6 +51,8 @@
     color: var(--color-ink);
     font-family: var(--font-sans);
     color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -61,6 +63,7 @@
     background-color: var(--color-canvas);
     color: var(--color-ink);
     min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: hidden;
   }
 
@@ -399,6 +402,10 @@
 
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
 
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));

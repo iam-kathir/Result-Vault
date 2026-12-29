@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  Link2,
   Loader2,
   Mail,
   RotateCcw,
@@ -18,6 +18,7 @@ import { SEMESTER_OPTIONS } from '../../data/specConstants';
 import {
   buildGroupRollCallMessage,
   copyTextToClipboard,
+  DEFAULT_REMINDER_APP_URL,
   PendingStudentEntry,
   REMINDER_TEMPLATES,
   ReminderTemplateId,
@@ -25,7 +26,7 @@ import {
 } from '../../lib/adminAnalytics';
 import { exportPendingStudentsCsv } from '../../lib/exportService';
 import {
-  detectLinkOrSiteName,
+  isValidHttpUrl,
   requestGmailSendToken,
   sendPersonalizedGmail,
 } from '../../lib/gmailReminderService';
@@ -33,6 +34,54 @@ import { SemesterCode } from '../../types/domain';
 import { LUXURY_SPRING, SlidingTabs } from '../MotionPrimitives';
 
 type PendingFilter = 'all' | 'linked' | 'never_signed_in';
+
+const REMINDER_APP_URL_STORAGE_KEY = 'reminder_app_url';
+
+function readStoredAppUrl(): string {
+  try {
+    const saved = window.localStorage.getItem(REMINDER_APP_URL_STORAGE_KEY);
+    return saved && saved.trim() ? saved.trim() : DEFAULT_REMINDER_APP_URL;
+  } catch {
+    return DEFAULT_REMINDER_APP_URL;
+  }
+}
+
+function renderTextWithLinks(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const urlPattern = /https?:\/\/[^\s<>]+/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = urlPattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const rawUrl = match[0].replace(/[.,;:!?)]+$/, '');
+    const trailing = match[0].slice(rawUrl.length);
+    if (isValidHttpUrl(rawUrl)) {
+      nodes.push(
+        <a
+          key={`lnk-${idx++}`}
+          href={rawUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[var(--color-accent)] underline underline-offset-2 hover:opacity-90 break-all"
+        >
+          {rawUrl}
+        </a>
+      );
+    } else {
+      nodes.push(rawUrl);
+    }
+    if (trailing) nodes.push(trailing);
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
 
 interface SendStatusEntry {
   state: 'pending' | 'sending' | 'sent' | 'failed';
@@ -67,6 +116,7 @@ export function AdminPendingTab({
   const [subFilter, setSubFilter] = useState<PendingFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [templateId, setTemplateId] = useState<ReminderTemplateId>('gentle');
+  const [appLink, setAppLink] = useState<string>(() => readStoredAppUrl());
   const [subjectDraft, setSubjectDraft] = useState<string>(REMINDER_TEMPLATES.gentle.subject);
   const [templateDraft, setTemplateDraft] = useState<string>(REMINDER_TEMPLATES.gentle.body);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -101,10 +151,24 @@ export function AdminPendingTab({
     });
   }, [pendingStudents, subFilter, searchQuery]);
 
-  const linkWarning = useMemo(
-    () => detectLinkOrSiteName(`${subjectDraft}\n${templateDraft}`),
-    [subjectDraft, templateDraft]
-  );
+  const usesAppLink = templateDraft.includes('{{appLink}}');
+  const appLinkValid = !usesAppLink || isValidHttpUrl(appLink);
+  const canSendEmail =
+    Boolean(subjectDraft.trim()) && Boolean(templateDraft.trim()) && appLinkValid;
+
+  const updateAppLink = (next: string) => {
+    setAppLink(next);
+    try {
+      const trimmed = next.trim();
+      if (trimmed) {
+        window.localStorage.setItem(REMINDER_APP_URL_STORAGE_KEY, trimmed);
+      } else {
+        window.localStorage.removeItem(REMINDER_APP_URL_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const markCopied = (key: string) => {
     setCopiedKey(key);
@@ -130,13 +194,14 @@ export function AdminPendingTab({
   };
 
   const buildStudentVars = (p: PendingStudentEntry | null) => ({
-    name: p?.officialName || 'Classmate Name',
+    name: p?.officialName || 'Student Name',
     regNo: p?.registerNumberText || '2503717673821001',
     email: p?.email || '2503717673821001@cit.edu.in',
     semester: p?.semester || displaySemester,
     deadlineDate,
     displayTimezone,
-    pendingCount: filtered.length,
+    pendingCount: pendingStudents.length,
+    appLink: appLink.trim(),
   });
 
   const sampleStudent = filtered[0] || pendingStudents[0] || null;
@@ -144,10 +209,20 @@ export function AdminPendingTab({
   const livePreview = renderReminderText(templateDraft, buildStudentVars(sampleStudent));
 
   const bccEmailList = filtered.map((p) => p.email).join(', ');
-  const groupRollCall = buildGroupRollCallMessage(filtered, displaySemester, deadlineDate, displayTimezone);
+  const groupRollCall = buildGroupRollCallMessage(
+    filtered,
+    displaySemester,
+    deadlineDate,
+    displayTimezone,
+    appLink.trim()
+  );
 
   const openGmailConfirmModal = (targets: PendingStudentEntry[]) => {
     if (targets.length === 0) return;
+    if (!appLinkValid) {
+      onNotify('err', 'Enter a valid application link starting with https:// or http:// before sending.');
+      return;
+    }
     cancelSendRef.current = false;
     setSendTargets(targets);
     const initial: Record<string, SendStatusEntry> = {};
@@ -278,13 +353,25 @@ export function AdminPendingTab({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              disabled={filtered.length === 0 || !subjectDraft.trim() || !templateDraft.trim()}
-              onClick={() => openGmailConfirmModal(filtered)}
-              className="btn-motion btn-gold min-h-[38px] px-3.5 py-2 text-xs rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
+              disabled={pendingStudents.length === 0 || !canSendEmail}
+              onClick={() => openGmailConfirmModal(pendingStudents)}
+              className="btn-motion btn-gold min-h-[38px] px-4 py-2 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>Send via Gmail ({filtered.length})</span>
+              <span>Send to all pending ({pendingStudents.length})</span>
             </button>
+
+            {filtered.length > 0 && filtered.length < pendingStudents.length && (
+              <button
+                type="button"
+                disabled={!canSendEmail}
+                onClick={() => openGmailConfirmModal(filtered)}
+                className="btn-motion min-h-[38px] px-3.5 py-2 text-xs font-medium text-[var(--color-accent)] bg-[var(--color-surface-elevated)] border border-[var(--color-accent-border)] hover:bg-[var(--color-accent-soft)] disabled:opacity-50 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>Send filtered ({filtered.length})</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -335,10 +422,10 @@ export function AdminPendingTab({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-lg font-semibold text-[var(--color-ink)]">
-              Holiday reminder composer
+              Quick reminder composer
             </h3>
             <p className="text-xs text-[var(--color-ink-muted)]">
-              Personalize once, then send directly from your Gmail or copy for individual classmates — no website links included.
+              Short 3-line message with a clickable portal link so students can open and submit immediately.
             </p>
           </div>
 
@@ -349,22 +436,46 @@ export function AdminPendingTab({
             items={[
               { id: 'gentle', label: 'Friendly' },
               { id: 'linked', label: 'Signed in' },
-              { id: 'final', label: 'Deadline push' },
+              { id: 'final', label: 'Final' },
             ]}
           />
         </div>
 
-        {linkWarning && (
-          <div className="rounded-xl border border-[var(--color-warn-border)] bg-[var(--color-warn-soft)] px-4 py-2.5 text-xs text-[var(--color-warn)] flex items-start gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>
-              {linkWarning}. Consider removing any website URL or portal name to keep emails strictly personal.
-            </span>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="space-y-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="reminder-app-link-box" className="text-xs font-medium text-[var(--color-ink-secondary)] inline-flex items-center gap-1.5">
+                  <Link2 className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+                  <span>Application link</span>
+                </label>
+                {appLink.trim() !== DEFAULT_REMINDER_APP_URL && (
+                  <button
+                    type="button"
+                    onClick={() => updateAppLink(DEFAULT_REMINDER_APP_URL)}
+                    className="text-[11px] font-mono text-[var(--color-accent)] hover:underline cursor-pointer"
+                  >
+                    Reset to default
+                  </button>
+                )}
+              </div>
+              <input
+                id="reminder-app-link-box"
+                type="url"
+                placeholder="https://..."
+                value={appLink}
+                onChange={(e) => updateAppLink(e.target.value)}
+                className={`w-full min-h-[38px] rounded-xl border bg-[var(--color-canvas)] px-3 text-xs font-mono text-[var(--color-ink)] ${
+                  appLinkValid ? 'border-[var(--color-line-strong)]' : 'border-[var(--color-bad-border)]'
+                }`}
+              />
+              {!appLinkValid && (
+                <p className="text-[11px] text-[var(--color-bad)]">
+                  Enter a valid link starting with https:// or http://.
+                </p>
+              )}
+            </div>
+
             <div className="space-y-1">
               <label htmlFor="reminder-subject-box" className="text-xs font-medium text-[var(--color-ink-secondary)]">
                 Email subject
@@ -384,14 +495,14 @@ export function AdminPendingTab({
               </label>
               <textarea
                 id="reminder-template-box"
-                rows={5}
+                rows={4}
                 value={templateDraft}
                 onChange={(e) => setTemplateDraft(e.target.value)}
                 className="w-full rounded-xl border border-[var(--color-line-strong)] bg-[var(--color-canvas)] p-3 text-xs text-[var(--color-ink)] leading-relaxed"
               />
             </div>
             <p className="text-[11px] font-mono text-[var(--color-ink-muted)]">
-              Placeholders: {'{{name}}'} · {'{{regNo}}'} · {'{{email}}'} · {'{{semester}}'} · {'{{deadlineClause}}'}
+              Placeholders: {'{{name}}'} · {'{{regNo}}'} · {'{{semester}}'} · {'{{deadlineClause}}'} · {'{{appLink}}'}
             </p>
           </div>
 
@@ -403,7 +514,7 @@ export function AdminPendingTab({
               <p className="font-semibold text-[var(--color-ink)] border-b border-[var(--color-line)] pb-2">
                 Subject: {liveSubjectPreview}
               </p>
-              <div className="whitespace-pre-wrap">{livePreview}</div>
+              <div className="whitespace-pre-wrap">{renderTextWithLinks(livePreview)}</div>
             </div>
             <div className="flex items-center justify-end gap-2">
               <button
@@ -502,8 +613,9 @@ export function AdminPendingTab({
                     <div className="flex items-center gap-2 pt-1 flex-wrap">
                       <button
                         type="button"
+                        disabled={!canSendEmail}
                         onClick={() => openGmailConfirmModal([p])}
-                        className="btn-motion px-3 py-1.5 text-xs border border-[var(--color-accent-border)] text-[var(--color-accent)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-motion px-3 py-1.5 text-xs border border-[var(--color-accent-border)] text-[var(--color-accent)] rounded-lg inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                       >
                         <Send className="h-3 w-3" />
                         <span>Send</span>
@@ -582,8 +694,9 @@ export function AdminPendingTab({
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
+                              disabled={!canSendEmail}
                               onClick={() => openGmailConfirmModal([p])}
-                              className="btn-motion px-2.5 py-1 text-xs font-medium text-[var(--color-accent)] border border-[var(--color-accent-border)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                              className="btn-motion px-2.5 py-1 text-xs font-medium text-[var(--color-accent)] border border-[var(--color-accent-border)] rounded-lg inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                             >
                               <Send className="h-3 w-3" />
                               <span>Send</span>
@@ -674,13 +787,6 @@ export function AdminPendingTab({
 
               {sendPhase === 'confirm' ? (
                 <>
-                  {linkWarning && (
-                    <div className="rounded-xl border border-[var(--color-warn-border)] bg-[var(--color-warn-soft)] px-4 py-2.5 text-xs text-[var(--color-warn)] flex items-start gap-2">
-                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                      <span>{linkWarning}. Double-check before sending.</span>
-                    </div>
-                  )}
-
                   <div className="rounded-xl border border-[var(--color-line)] bg-[var(--color-canvas)]/80 p-4 space-y-2 text-xs overflow-y-auto max-h-64">
                     <p className="font-mono text-[11px] text-[var(--color-ink-muted)]">
                       Sample preview ({sendTargets[0]?.officialName} · {sendTargets[0]?.email})
@@ -688,9 +794,11 @@ export function AdminPendingTab({
                     <p className="font-semibold text-[var(--color-ink)]">
                       Subject: {renderReminderText(subjectDraft, buildStudentVars(sendTargets[0] || null))}
                     </p>
-                    <p className="text-[var(--color-ink-secondary)] leading-relaxed whitespace-pre-wrap pt-1 border-t border-[var(--color-line)]">
-                      {renderReminderText(templateDraft, buildStudentVars(sendTargets[0] || null))}
-                    </p>
+                    <div className="text-[var(--color-ink-secondary)] leading-relaxed whitespace-pre-wrap pt-1 border-t border-[var(--color-line)]">
+                      {renderTextWithLinks(
+                        renderReminderText(templateDraft, buildStudentVars(sendTargets[0] || null))
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-end gap-2.5 pt-1">

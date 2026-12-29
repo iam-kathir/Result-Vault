@@ -35,6 +35,10 @@ import {
   SAMPLE_MARKSHEET_CASES,
 } from '../lib/marksheetParser';
 import {
+  MAX_SCREENSHOT_BATCH_SIZE,
+  mergeExtractedResults,
+} from '../lib/multiMarksheetMerger';
+import {
   SubmissionCommitReceipt,
   SubmissionError,
   submitStudentResultAtomically,
@@ -61,7 +65,7 @@ import {
 } from '../types/domain';
 import studentBannerImg from '../assets/images/holiday_student_banner_1798112970321.jpg';
 import { GpaFeedbackCard } from './GpaFeedbackCard';
-import { MarksheetPreviewPane } from './MarksheetPreviewPane';
+import { MarksheetPreviewPane, PreviewQueueItem } from './MarksheetPreviewPane';
 import {
   AnimatedCheckmark,
   HolidayConfettiBurst,
@@ -154,20 +158,63 @@ export function StudentPortal({
     });
   };
 
+  interface UploadedQueueItem {
+    id: string;
+    file: File;
+    fileName: string;
+    isPdf: boolean;
+    thumbnailUrl: string | null;
+    enhancedPreviewUrl: string | null;
+    cleanup: (() => Promise<void>) | null;
+    rotationDeg: number;
+    status: 'queued' | 'processing' | 'done' | 'error';
+    errorMsg?: string;
+    result?: ExtractedDocumentResult;
+  }
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cleanupRef = useRef<(() => Promise<void>) | null>(null);
+  const queueRef = useRef<UploadedQueueItem[]>([]);
+  const batchRunTokenRef = useRef<number>(0);
+  const processingBatchRef = useRef<boolean>(false);
   const receiptHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedFileName, setSelectedFileName] = useState<string>('');
-  const [enhancedPreviewUrl, setEnhancedPreviewUrl] = useState<string | null>(null);
+  const [fileQueue, setFileQueue] = useState<UploadedQueueItem[]>([]);
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
+  const [sampleLabel, setSampleLabel] = useState<string>('');
   const [rescanning, setRescanning] = useState<boolean>(false);
+  const [isBatchProcessing, setIsBatchProcessing] = useState<boolean>(false);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState<boolean>(false);
   const [extractionProgress, setExtractionProgress] = useState<ExtractionProgress | null>(null);
   const [extractionError, setExtractionError] = useState<string | null>(null);
   const [extractedMeta, setExtractedMeta] = useState<ExtractedDocumentResult | null>(null);
   const [showSampleTester, setShowSampleTester] = useState<boolean>(false);
   const [showRawPreview, setShowRawPreview] = useState<boolean>(false);
+
+  const activeItem = useMemo(
+    () => fileQueue.find((it) => it.id === activePreviewId) || fileQueue[0] || null,
+    [fileQueue, activePreviewId]
+  );
+  const selectedFile = activeItem?.file || null;
+  const enhancedPreviewUrl = activeItem?.enhancedPreviewUrl || null;
+  const selectedFileName =
+    fileQueue.length > 1
+      ? `${fileQueue.length} screenshots`
+      : fileQueue.length === 1
+        ? fileQueue[0].fileName
+        : sampleLabel;
+  const hasPdfLoaded = fileQueue.some((it) => it.isPdf);
+  const canAddMoreImages = fileQueue.length > 0 && !hasPdfLoaded && fileQueue.length < MAX_SCREENSHOT_BATCH_SIZE;
+  const previewQueueItems: PreviewQueueItem[] = useMemo(
+    () =>
+      fileQueue.map((it) => ({
+        id: it.id,
+        fileName: it.fileName,
+        thumbnailUrl: it.thumbnailUrl,
+        status: it.status,
+        rotationDeg: it.rotationDeg,
+      })),
+    [fileQueue]
+  );
   const [showNoticeDetails, setShowNoticeDetails] = useState<boolean>(false);
 
   const selectedSemester: SemesterCode = gates.activeSemester;
@@ -257,12 +304,36 @@ export function StudentPortal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gates.activeSemester, activeSemesterSnapshot?.history.submissionId, selectedSemester]);
 
+  const syncQueue = (next: UploadedQueueItem[]) => {
+    queueRef.current = next;
+    setFileQueue(next);
+  };
+
+  const cleanupQueueItemResources = async (item: UploadedQueueItem) => {
+    if (item.thumbnailUrl) {
+      try {
+        URL.revokeObjectURL(item.thumbnailUrl);
+      } catch {
+        // ignore
+      }
+    }
+    if (item.cleanup) {
+      try {
+        await item.cleanup();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   // Memory/worker cleanup on unmount
   useEffect(() => {
     return () => {
-      if (cleanupRef.current) {
-        void cleanupRef.current();
+      batchRunTokenRef.current += 1;
+      for (const item of queueRef.current) {
+        void cleanupQueueItemResources(item);
       }
+      queueRef.current = [];
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
@@ -270,27 +341,34 @@ export function StudentPortal({
   }, []);
 
   const clearSelectedFileState = async () => {
-    if (cleanupRef.current) {
-      await cleanupRef.current();
-      cleanupRef.current = null;
-    }
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-    setSelectedFile(null);
-    setSelectedFileName('');
-    setEnhancedPreviewUrl(null);
+    batchRunTokenRef.current += 1;
+    processingBatchRef.current = false;
+    const toClean = [...queueRef.current];
+    syncQueue([]);
+    setActivePreviewId(null);
+    setSampleLabel('');
+    setIsBatchProcessing(false);
     setRescanning(false);
     setMobilePreviewOpen(false);
     setExtractionProgress(null);
     setExtractionError(null);
     setExtractedMeta(null);
     setShowRawPreview(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    for (const item of toClean) {
+      await cleanupQueueItemResources(item);
+    }
   };
 
-  const applyExtractionResult = (res: ExtractedDocumentResult, label: string) => {
+  const applyExtractionResult = (res: ExtractedDocumentResult, customSampleLabel?: string) => {
     setExtractedMeta(res);
-    setSelectedFileName(label);
+    if (typeof customSampleLabel === 'string') {
+      setSampleLabel(customSampleLabel);
+    } else {
+      setSampleLabel('');
+    }
     setSubjects(res.subjects);
     setIsDirty(true);
     if (res.extractedGpa) {
@@ -308,86 +386,374 @@ export function StudentPortal({
     }
   };
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  const recomputeMergedFromQueue = (queueSnapshot: UploadedQueueItem[]) => {
+    const completed = queueSnapshot
+      .map((item, idx) => ({ item, idx }))
+      .filter(
+        (entry): entry is { item: UploadedQueueItem & { result: ExtractedDocumentResult }; idx: number } =>
+          entry.item.status === 'done' && Boolean(entry.item.result)
+      );
 
-    await clearSelectedFileState();
-
-    const ext = file.name.toLowerCase().split('.').pop() || '';
-    const allowedExt = ['pdf', 'jpg', 'jpeg', 'png'];
-    const allowedMime = ['application/pdf', 'image/jpeg', 'image/png'];
-    if (!allowedExt.includes(ext) && !allowedMime.includes(file.type.toLowerCase())) {
-      setExtractionError('Unsupported file format. Select a PDF, JPG/JPEG, or PNG marksheet.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    if (completed.length === 0) {
+      setExtractedMeta(null);
       return;
     }
 
-    if (file.size > maxFileSizeMb * 1024 * 1024) {
-      setExtractionError(`Selected file exceeds the ${maxFileSizeMb} MB local-processing limit.`);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
+    const merged = mergeExtractedResults(
+      completed.map(({ item, idx }) => ({
+        label: item.isPdf ? 'PDF' : `Screenshot ${idx + 1}`,
+        fileName: item.fileName,
+        result: item.result,
+      }))
+    );
 
-    // Retain local File reference strictly in memory for side-by-side preview until Clear/Replace/COMMITTED/unmount
-    setSelectedFile(file);
-    setSelectedFileName(file.name);
-    setExtractionError(null);
-    setExtractionProgress({ stage: 'validating', label: 'Preparing local file reader…', percent: 10 });
-
-    try {
-      const handle = await extractMarksheetLocally(file, semesterSubjectMaster, (p) => {
-        setExtractionProgress(p);
-      });
-      cleanupRef.current = handle.cleanup;
-      setEnhancedPreviewUrl(handle.enhancedPreviewUrl);
-      applyExtractionResult(handle.result, file.name);
-      // Clear raw file input element reference while keeping in-memory File for preview pane
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to read this file locally.';
-      setExtractionError(`Local extraction failed: ${msg}. You can still read the preview on the left and enter your values manually.`);
-      setExtractionProgress(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    if (merged) {
+      applyExtractionResult(merged);
     }
   };
 
+  const runSequentialExtraction = async (itemIds: string[], runToken: number) => {
+    if (itemIds.length === 0) return;
+    processingBatchRef.current = true;
+    setIsBatchProcessing(true);
+
+    try {
+      for (let stepIdx = 0; stepIdx < itemIds.length; stepIdx++) {
+        if (batchRunTokenRef.current !== runToken) return;
+        const targetId = itemIds[stepIdx];
+        const target = queueRef.current.find((it) => it.id === targetId);
+        if (!target) continue;
+
+        const queuePos = queueRef.current.findIndex((it) => it.id === targetId) + 1;
+        const prefix =
+          queueRef.current.length > 1
+            ? `Screenshot ${queuePos}/${queueRef.current.length}: `
+            : '';
+
+        syncQueue(
+          queueRef.current.map((it) =>
+            it.id === targetId ? { ...it, status: 'processing', errorMsg: undefined } : it
+          )
+        );
+        setExtractionProgress({
+          stage: 'validating',
+          label: `${prefix}Preparing local reader…`,
+          percent: Math.round((stepIdx / itemIds.length) * 100) + 2,
+        });
+
+        try {
+          const handle = await extractMarksheetLocally(
+            target.file,
+            semesterSubjectMaster,
+            (p) => {
+              if (batchRunTokenRef.current !== runToken) return;
+              const overall = Math.min(
+                99,
+                Math.round(((stepIdx + p.percent / 100) / itemIds.length) * 100)
+              );
+              setExtractionProgress({
+                stage: p.stage,
+                label: `${prefix}${p.label}`,
+                percent: overall,
+              });
+            },
+            { manualRotationDeg: target.rotationDeg }
+          );
+
+          if (batchRunTokenRef.current !== runToken) {
+            await handle.cleanup();
+            return;
+          }
+
+          const updatedQueue = queueRef.current.map((it) =>
+            it.id === targetId
+              ? {
+                  ...it,
+                  status: 'done' as const,
+                  errorMsg: undefined,
+                  enhancedPreviewUrl: handle.enhancedPreviewUrl,
+                  cleanup: handle.cleanup,
+                  result: handle.result,
+                }
+              : it
+          );
+          syncQueue(updatedQueue);
+          recomputeMergedFromQueue(updatedQueue);
+        } catch (err) {
+          if (batchRunTokenRef.current !== runToken) return;
+          const msg = err instanceof Error ? err.message : 'Unable to read this file locally.';
+          syncQueue(
+            queueRef.current.map((it) =>
+              it.id === targetId
+                ? { ...it, status: 'error' as const, errorMsg: msg }
+                : it
+            )
+          );
+          setExtractionError(
+            queueRef.current.length > 1
+              ? `${prefix}${msg} You can retry or remove it without losing your other screenshots.`
+              : `Local extraction failed: ${msg}. You can still read the preview on the left and enter your values manually.`
+          );
+        }
+      }
+
+      if (batchRunTokenRef.current === runToken) {
+        const doneCount = queueRef.current.filter((it) => it.status === 'done').length;
+        if (doneCount > 0) {
+          setExtractionProgress({
+            stage: 'done',
+            label:
+              doneCount > 1
+                ? `${doneCount} screenshots read and merged locally.`
+                : 'Local extraction complete.',
+            percent: 100,
+          });
+        } else {
+          setExtractionProgress(null);
+        }
+      }
+    } finally {
+      if (batchRunTokenRef.current === runToken) {
+        processingBatchRef.current = false;
+        setIsBatchProcessing(false);
+      }
+    }
+  };
+
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const pickedFiles = Array.from(event.target.files || []);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (pickedFiles.length === 0) return;
+
+    const allowedExt = ['pdf', 'jpg', 'jpeg', 'png'];
+    const allowedMime = ['application/pdf', 'image/jpeg', 'image/png'];
+    const isPdfFile = (f: File) => {
+      const ext = f.name.toLowerCase().split('.').pop() || '';
+      return f.type.toLowerCase() === 'application/pdf' || ext === 'pdf';
+    };
+    const isValidType = (f: File) => {
+      const ext = f.name.toLowerCase().split('.').pop() || '';
+      return allowedExt.includes(ext) || allowedMime.includes(f.type.toLowerCase());
+    };
+
+    const invalidNotes: string[] = [];
+    const validFiles = pickedFiles.filter((f) => {
+      if (!isValidType(f)) {
+        invalidNotes.push(`${f.name} (unsupported format)`);
+        return false;
+      }
+      if (f.size > maxFileSizeMb * 1024 * 1024) {
+        invalidNotes.push(`${f.name} (exceeds ${maxFileSizeMb} MB)`);
+        return false;
+      }
+      return true;
+    });
+
+    if (validFiles.length === 0) {
+      setExtractionError(
+        `No valid files selected. ${invalidNotes.join(', ')}. Use PDF, JPG/JPEG, or PNG up to ${maxFileSizeMb} MB.`
+      );
+      return;
+    }
+
+    const firstPdf = validFiles.find(isPdfFile);
+    if (firstPdf) {
+      await clearSelectedFileState();
+      const item: UploadedQueueItem = {
+        id: generateUuid(),
+        file: firstPdf,
+        fileName: firstPdf.name,
+        isPdf: true,
+        thumbnailUrl: null,
+        enhancedPreviewUrl: null,
+        cleanup: null,
+        rotationDeg: 0,
+        status: 'queued',
+      };
+      syncQueue([item]);
+      setActivePreviewId(item.id);
+      setExtractionError(
+        validFiles.length > 1
+          ? 'PDF files are processed one document at a time — loaded your PDF cleanly.'
+          : null
+      );
+      const runToken = (batchRunTokenRef.current += 1);
+      await runSequentialExtraction([item.id], runToken);
+      return;
+    }
+
+    // Multiple screenshot image path: append if images already exist, else start fresh
+    let baseQueue = queueRef.current;
+    if (baseQueue.some((it) => it.isPdf) || sampleLabel) {
+      await clearSelectedFileState();
+      baseQueue = [];
+    }
+
+    const remainingSlots = Math.max(0, MAX_SCREENSHOT_BATCH_SIZE - baseQueue.length);
+    if (remainingSlots <= 0) {
+      setExtractionError(
+        `You can combine up to ${MAX_SCREENSHOT_BATCH_SIZE} screenshots at once. Remove one before adding another.`
+      );
+      return;
+    }
+
+    const imageFiles = validFiles.slice(0, remainingSlots);
+    const skippedForCap = validFiles.length - imageFiles.length;
+
+    const newItems: UploadedQueueItem[] = imageFiles.map((file) => ({
+      id: generateUuid(),
+      file,
+      fileName: file.name,
+      isPdf: false,
+      thumbnailUrl: URL.createObjectURL(file),
+      enhancedPreviewUrl: null,
+      cleanup: null,
+      rotationDeg: 0,
+      status: 'queued',
+    }));
+
+    const combined = [...baseQueue, ...newItems];
+    syncQueue(combined);
+    setActivePreviewId((prev) => prev || newItems[0].id);
+    setSampleLabel('');
+
+    const noteParts = [...invalidNotes];
+    if (skippedForCap > 0) {
+      noteParts.push(`${skippedForCap} extra image(s) skipped (max ${MAX_SCREENSHOT_BATCH_SIZE})`);
+    }
+    setExtractionError(noteParts.length > 0 ? `Skipped: ${noteParts.join(', ')}.` : null);
+
+    const runToken = (batchRunTokenRef.current += 1);
+    const idsToRun = [
+      ...baseQueue.filter((it) => it.status === 'queued' || it.status === 'processing').map((it) => it.id),
+      ...newItems.map((it) => it.id),
+    ];
+    await runSequentialExtraction(idsToRun, runToken);
+  };
+
+  const handleRemoveQueueItem = async (id: string) => {
+    const target = queueRef.current.find((it) => it.id === id);
+    if (!target) return;
+
+    const nextQueue = queueRef.current.filter((it) => it.id !== id);
+    if (nextQueue.length === 0) {
+      await clearSelectedFileState();
+      return;
+    }
+
+    // Cancel running loop only if it was scanning the removed item; otherwise restart queued items safely
+    const wasScanningRemoved = target.status === 'processing';
+    if (wasScanningRemoved) {
+      batchRunTokenRef.current += 1;
+      processingBatchRef.current = false;
+      setIsBatchProcessing(false);
+    }
+
+    syncQueue(nextQueue);
+    await cleanupQueueItemResources(target);
+
+    if (activePreviewId === id) {
+      setActivePreviewId(nextQueue[0].id);
+    }
+
+    setExtractionError(null);
+    recomputeMergedFromQueue(nextQueue);
+
+    const pendingIds = nextQueue.filter((it) => it.status === 'queued' || it.status === 'processing').map((it) => it.id);
+    if (wasScanningRemoved && pendingIds.length > 0) {
+      const runToken = (batchRunTokenRef.current += 1);
+      await runSequentialExtraction(pendingIds, runToken);
+    }
+  };
+
+  const handleRetryQueueItem = async (id: string) => {
+    if (rescanning || processingBatchRef.current) return;
+    const target = queueRef.current.find((it) => it.id === id);
+    if (!target) return;
+    setExtractionError(null);
+    setActivePreviewId(id);
+    const runToken = (batchRunTokenRef.current += 1);
+    await runSequentialExtraction([id], runToken);
+  };
+
+  const handleActiveRotationChange = (deg: number) => {
+    if (!activeItem) return;
+    syncQueue(
+      queueRef.current.map((it) =>
+        it.id === activeItem.id ? { ...it, rotationDeg: deg } : it
+      )
+    );
+  };
+
   const handleRotateAndRescan = async (rotationDeg: number) => {
-    if (!selectedFile || rescanning) return;
+    if (!activeItem || rescanning || processingBatchRef.current) return;
+    const targetId = activeItem.id;
+    const targetFile = activeItem.file;
+    const oldCleanup = activeItem.cleanup;
+    const queuePos = queueRef.current.findIndex((it) => it.id === targetId) + 1;
+    const labelPrefix = queueRef.current.length > 1 ? `Screenshot ${queuePos}: ` : '';
+
     setRescanning(true);
     setExtractionError(null);
+    syncQueue(
+      queueRef.current.map((it) =>
+        it.id === targetId
+          ? { ...it, rotationDeg, status: 'processing', enhancedPreviewUrl: null, cleanup: null }
+          : it
+      )
+    );
     setExtractionProgress({
       stage: 'ocr_load',
-      label: `Re-scanning at ${rotationDeg}° with deskew & adaptive OCR…`,
+      label: `${labelPrefix}Re-scanning at ${rotationDeg}° with deskew & adaptive OCR…`,
       percent: 18,
     });
+
     try {
-      if (cleanupRef.current) {
-        await cleanupRef.current();
-        cleanupRef.current = null;
+      if (oldCleanup) {
+        await oldCleanup().catch(() => undefined);
       }
-      setEnhancedPreviewUrl(null);
       const handle = await extractMarksheetLocally(
-        selectedFile,
+        targetFile,
         semesterSubjectMaster,
-        (p) => setExtractionProgress(p),
+        (p) => setExtractionProgress({ ...p, label: `${labelPrefix}${p.label}` }),
         { manualRotationDeg: rotationDeg }
       );
-      cleanupRef.current = handle.cleanup;
-      setEnhancedPreviewUrl(handle.enhancedPreviewUrl);
-      applyExtractionResult(handle.result, selectedFile.name);
+      const stillPresent = queueRef.current.some((it) => it.id === targetId);
+      if (!stillPresent) {
+        await handle.cleanup();
+        return;
+      }
+      const updatedQueue = queueRef.current.map((it) =>
+        it.id === targetId
+          ? {
+              ...it,
+              rotationDeg,
+              status: 'done' as const,
+              errorMsg: undefined,
+              enhancedPreviewUrl: handle.enhancedPreviewUrl,
+              cleanup: handle.cleanup,
+              result: handle.result,
+            }
+          : it
+      );
+      syncQueue(updatedQueue);
+      recomputeMergedFromQueue(updatedQueue);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to re-scan this file locally.';
-      setExtractionError(`Re-scan failed: ${msg}`);
+      syncQueue(
+        queueRef.current.map((it) =>
+          it.id === targetId ? { ...it, status: 'error' as const, errorMsg: msg } : it
+        )
+      );
+      setExtractionError(`${labelPrefix}Re-scan failed: ${msg}`);
       setExtractionProgress(null);
     } finally {
       setRescanning(false);
     }
   };
 
-  const handleRunSample = (sampleId: string) => {
-    setSelectedFile(null);
-    setEnhancedPreviewUrl(null);
+  const handleRunSample = async (sampleId: string) => {
+    await clearSelectedFileState();
     const result = runSampleMarksheetCase(sampleId, semesterSubjectMaster);
     applyExtractionResult(result, result.sourceLabel);
     setExtractionProgress({ stage: 'done', label: 'Sample marksheet parsed through the local extraction pipeline.', percent: 100 });
@@ -1123,7 +1489,7 @@ export function StudentPortal({
               02. Upload marksheet locally
             </h2>
             <p className="text-sm text-[var(--color-ink-secondary)]">
-              PDF, JPG, or PNG up to {maxFileSizeMb} MB. Auto-deskewed and read inside your browser — never uploaded.
+              Select a PDF, or multiple JPG/PNG screenshots (up to {MAX_SCREENSHOT_BATCH_SIZE}, max {maxFileSizeMb} MB each). Read strictly inside your browser — never uploaded.
             </p>
           </div>
           {activeSemesterSnapshot && !selectedFileName && (
@@ -1133,50 +1499,154 @@ export function StudentPortal({
           )}
         </div>
 
-        <div className="rounded-xl border border-dashed border-[var(--color-line-strong)] bg-[var(--color-canvas)]/70 p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3 min-w-0">
-            <FileText className="h-5 w-5 text-[var(--color-accent)] shrink-0 mt-0.5" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-sm font-semibold text-[var(--color-ink)] truncate">
-                {selectedFileName || 'No marksheet selected'}
-              </p>
-              <p className="text-xs text-[var(--color-ink-muted)]">
-                {extractedMeta
-                  ? `${extractedMeta.method} · ${extractedMeta.pageCount}p · ${extractedMeta.subjects.filter((s) => s.detectedInDoc).length}/${extractedMeta.subjects.length} matched`
-                  : activeSemesterSnapshot
-                    ? 'Select a file only if you want to re-run local OCR.'
-                    : 'Digital PDFs read exact text; photos run deskew + two-pass OCR.'}
-              </p>
+        <div className="rounded-xl border border-dashed border-[var(--color-line-strong)] bg-[var(--color-canvas)]/70 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <FileText className="h-5 w-5 text-[var(--color-accent)] shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-sm font-semibold text-[var(--color-ink)] truncate">
+                  {selectedFileName || 'No marksheet selected'}
+                </p>
+                <p className="text-xs text-[var(--color-ink-muted)]">
+                  {extractedMeta
+                    ? `${fileQueue.length > 1 ? `Merged ${fileQueue.filter((it) => it.status === 'done').length}/${fileQueue.length} images` : extractedMeta.method} · ${extractedMeta.pageCount}p · ${extractedMeta.subjects.filter((s) => s.detectedInDoc).length}/${extractedMeta.subjects.length} matched`
+                    : activeSemesterSnapshot
+                      ? 'Select files only if you want to re-run local OCR.'
+                      : 'Digital PDFs read exact text; multiple screenshots auto-merge with conflict checks.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap w-full sm:w-auto">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                disabled={isBatchProcessing || rescanning || fileQueue.length >= MAX_SCREENSHOT_BATCH_SIZE}
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                onChange={handleFileChange}
+                aria-label="Select marksheet file or multiple screenshots"
+                className="hidden"
+                id="marksheet-file-input"
+              />
+              <label
+                htmlFor="marksheet-file-input"
+                className={`btn-motion btn-gold px-5 py-2.5 text-sm rounded-xl whitespace-nowrap cursor-pointer min-h-[44px] inline-flex items-center justify-center flex-1 sm:flex-none ${
+                  isBatchProcessing || rescanning || fileQueue.length >= MAX_SCREENSHOT_BATCH_SIZE
+                    ? 'opacity-55 pointer-events-none'
+                    : ''
+                }`}
+              >
+                {canAddMoreImages
+                  ? 'Add more'
+                  : hasPdfLoaded
+                    ? 'Replace file'
+                    : fileQueue.length >= MAX_SCREENSHOT_BATCH_SIZE
+                      ? `Max ${MAX_SCREENSHOT_BATCH_SIZE} added`
+                      : selectedFileName
+                        ? 'Replace file'
+                        : 'Select marksheet'}
+              </label>
+              {selectedFileName && (
+                <button
+                  type="button"
+                  onClick={() => void clearSelectedFileState()}
+                  className="btn-motion px-3.5 py-2.5 text-sm font-medium text-[var(--color-ink-secondary)] border border-[var(--color-line-strong)] bg-[var(--color-surface-elevated)] hover:text-[var(--color-ink)] rounded-xl transition-colors inline-flex items-center gap-1.5 min-h-[44px] cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>{fileQueue.length > 1 ? 'Clear all' : 'Clear'}</span>
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap w-full sm:w-auto">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-              onChange={handleFileChange}
-              aria-label="Select marksheet file"
-              className="hidden"
-              id="marksheet-file-input"
-            />
-            <label
-              htmlFor="marksheet-file-input"
-              className="btn-motion btn-gold px-5 py-2.5 text-sm rounded-xl whitespace-nowrap cursor-pointer min-h-[44px] inline-flex items-center justify-center flex-1 sm:flex-none"
-            >
-              {selectedFileName ? 'Replace file' : 'Select marksheet'}
-            </label>
-            {selectedFileName && (
-              <button
-                type="button"
-                onClick={() => void clearSelectedFileState()}
-                className="btn-motion px-3.5 py-2.5 text-sm font-medium text-[var(--color-ink-secondary)] border border-[var(--color-line-strong)] bg-[var(--color-surface-elevated)] hover:text-[var(--color-ink)] rounded-xl transition-colors inline-flex items-center gap-1.5 min-h-[44px] cursor-pointer"
-              >
-                <Trash2 className="h-4 w-4" />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
+          {/* Multi-Screenshot Queue List */}
+          {fileQueue.length > 0 && (
+            <div className="border-t border-[var(--color-line)] pt-3 divide-y divide-[var(--color-line)]">
+              {fileQueue.map((item, idx) => {
+                const isSelected = activeItem?.id === item.id;
+                const matchedCount = item.result
+                  ? item.result.subjects.filter((s) => s.detectedInDoc).length
+                  : 0;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-lg transition-colors ${
+                      isSelected ? 'bg-[var(--color-surface-elevated)]/70' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActivePreviewId(item.id)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <span className="text-xs font-mono tabular-nums text-[var(--color-ink-muted)] w-5 shrink-0">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      {item.thumbnailUrl ? (
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.fileName}
+                          className="h-9 w-9 rounded object-cover border border-[var(--color-line)] shrink-0 bg-[#06120E]"
+                        />
+                      ) : (
+                        <div className="h-9 w-9 rounded border border-[var(--color-line)] bg-[var(--color-surface-elevated)] flex items-center justify-center shrink-0">
+                          <FileText className="h-4 w-4 text-[var(--color-accent)]" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[var(--color-ink)] truncate">
+                          {item.fileName}
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums text-[var(--color-ink-muted)]">
+                          {item.status === 'queued' && 'Queued'}
+                          {item.status === 'processing' && (
+                            <span className="inline-flex items-center gap-1 text-[var(--color-accent)]">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              Scanning…
+                            </span>
+                          )}
+                          {item.status === 'done' && (
+                            <span className="text-[var(--color-ok)]">
+                              Done · {matchedCount} matched
+                            </span>
+                          )}
+                          {item.status === 'error' && (
+                            <span className="text-[var(--color-bad)]">
+                              Failed{item.errorMsg ? ` · ${item.errorMsg}` : ''}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.status === 'error' && (
+                        <button
+                          type="button"
+                          disabled={isBatchProcessing || rescanning}
+                          onClick={() => void handleRetryQueueItem(item.id)}
+                          className="btn-motion px-2.5 py-1.5 min-h-[36px] text-xs font-medium text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Retry</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveQueueItem(item.id)}
+                        aria-label={`Remove ${item.fileName}`}
+                        title="Remove file"
+                        className="btn-motion p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-bad)] hover:bg-[var(--color-bad-soft)] cursor-pointer transition-colors"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Local OCR Engine Diagnostics Strip */}
@@ -1313,7 +1783,11 @@ export function StudentPortal({
               <span>{mobilePreviewOpen ? 'Hide marksheet preview' : 'Show marksheet preview'}</span>
             </span>
             <span className="text-[11px] font-mono text-[var(--color-ink-muted)]">
-              {selectedFile ? 'Orig / OCR' : 'No file'}
+              {selectedFile
+                ? fileQueue.length > 1
+                  ? `${fileQueue.length} images · Orig / OCR`
+                  : 'Orig / OCR'
+                : 'No file'}
             </span>
           </button>
           <AnimatePresence initial={false}>
@@ -1330,6 +1804,12 @@ export function StudentPortal({
                   enhancedPreviewUrl={enhancedPreviewUrl}
                   onRotateAndRescan={handleRotateAndRescan}
                   rescanning={rescanning}
+                  items={previewQueueItems}
+                  activeItemId={activeItem?.id || null}
+                  onSelectItem={setActivePreviewId}
+                  onRemoveItem={(id) => void handleRemoveQueueItem(id)}
+                  rotationDeg={activeItem?.rotationDeg ?? 0}
+                  onRotationChange={handleActiveRotationChange}
                 />
               </motion.div>
             )}
@@ -1343,7 +1823,7 @@ export function StudentPortal({
               Local marksheet preview
             </h2>
             <span className="text-[11px] font-mono text-[var(--color-ink-muted)]">
-              Orig / OCR · Rotate &amp; re-scan
+              {fileQueue.length > 1 ? `${fileQueue.length} images · ` : ''}Orig / OCR · Rotate &amp; re-scan
             </span>
           </div>
           <MarksheetPreviewPane
@@ -1351,6 +1831,12 @@ export function StudentPortal({
             enhancedPreviewUrl={enhancedPreviewUrl}
             onRotateAndRescan={handleRotateAndRescan}
             rescanning={rescanning}
+            items={previewQueueItems}
+            activeItemId={activeItem?.id || null}
+            onSelectItem={setActivePreviewId}
+            onRemoveItem={(id) => void handleRemoveQueueItem(id)}
+            rotationDeg={activeItem?.rotationDeg ?? 0}
+            onRotationChange={handleActiveRotationChange}
           />
         </div>
 
