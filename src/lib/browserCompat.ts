@@ -74,6 +74,46 @@ export function prefersReducedMotionSafe(): boolean {
   }
 }
 
+export function isTemporaryPreviewUrl(rawUrlOrHost: string): boolean {
+  const trimmed = (rawUrlOrHost || '').trim();
+  if (!trimmed) return false;
+  let hostname = trimmed.toLowerCase();
+  try {
+    if (trimmed.includes('://')) {
+      hostname = new URL(trimmed).hostname.toLowerCase();
+    } else {
+      hostname = trimmed.split('/')[0].split(':')[0].toLowerCase();
+    }
+  } catch {
+    hostname = trimmed.toLowerCase();
+  }
+  return (
+    hostname.startsWith('ais-dev-') ||
+    hostname.startsWith('ais-pre-') ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1'
+  );
+}
+
+/**
+ * Returns true only when the app is served from the same Firebase Hosting origin
+ * that hosts /__/auth/handler (matching authDomain or its .web.app counterpart).
+ * Calling signInWithRedirect on other origins (e.g. Cloud Run preview URLs) often
+ * hits a 404 handler page or breaks cross-origin storage.
+ */
+export function canUseFirebaseRedirectAuth(authDomain: string): boolean {
+  if (typeof window === 'undefined' || !authDomain) return false;
+  const host = window.location.hostname.toLowerCase();
+  const normalizedAuth = authDomain.trim().toLowerCase();
+  if (!host || !normalizedAuth) return false;
+  if (host === normalizedAuth) return true;
+  if (normalizedAuth.endsWith('.firebaseapp.com')) {
+    const projectSub = normalizedAuth.slice(0, -'.firebaseapp.com'.length);
+    if (host === `${projectSub}.web.app`) return true;
+  }
+  return false;
+}
+
 export interface FriendlyAuthError {
   code: string;
   message: string;
@@ -81,7 +121,11 @@ export interface FriendlyAuthError {
   suggestExternalBrowser: boolean;
 }
 
-export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
+export function formatFriendlyAuthError(
+  err: unknown,
+  options?: { allowRedirect?: boolean }
+): FriendlyAuthError {
+  const allowRedirect = options?.allowRedirect ?? false;
   const rawCode =
     err && typeof err === 'object' && 'code' in err && typeof (err as { code: unknown }).code === 'string'
       ? (err as { code: string }).code
@@ -92,9 +136,10 @@ export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
   if (rawCode === 'auth/popup-blocked' || lower.includes('popup-blocked')) {
     return {
       code: rawCode || 'auth/popup-blocked',
-      message:
-        'Your browser blocked the Google sign-in pop-up. Tap "Sign in with redirect" below, or allow pop-ups for this page.',
-      suggestRedirect: true,
+      message: allowRedirect
+        ? 'Your browser blocked the Google sign-in pop-up. Tap "Sign in with redirect" below, or allow pop-ups for this page.'
+        : 'Your browser blocked the Google sign-in pop-up. Allow pop-ups for this site (or open the link directly in Safari/Chrome) and tap Continue with Google again.',
+      suggestRedirect: allowRedirect,
       suggestExternalBrowser: true,
     };
   }
@@ -102,10 +147,11 @@ export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
   if (rawCode === 'auth/popup-closed-by-user') {
     return {
       code: rawCode,
-      message:
-        'Sign-in was closed before finishing. If your browser closed it automatically on iPhone/iPad, try "Sign in with redirect" below.',
-      suggestRedirect: true,
-      suggestExternalBrowser: false,
+      message: allowRedirect
+        ? 'Sign-in was closed before finishing. If your browser closed it automatically on iPhone/iPad, try "Sign in with redirect" below.'
+        : 'Sign-in was closed before finishing. Keep the Google sign-in window open until it finishes, or open this link directly in Safari/Chrome.',
+      suggestRedirect: allowRedirect,
+      suggestExternalBrowser: !allowRedirect,
     };
   }
 
@@ -113,7 +159,7 @@ export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
     return {
       code: rawCode,
       message: 'Another sign-in window is already open. Close it and tap Continue with Google again.',
-      suggestRedirect: true,
+      suggestRedirect: allowRedirect,
       suggestExternalBrowser: false,
     };
   }
@@ -128,7 +174,7 @@ export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
       code: rawCode || 'auth/web-storage-unsupported',
       message:
         'Your browser is blocking temporary site data needed for Google sign-in. Open this link directly in Safari or Chrome (outside Private/Incognito mode).',
-      suggestRedirect: true,
+      suggestRedirect: allowRedirect,
       suggestExternalBrowser: true,
     };
   }
@@ -144,10 +190,10 @@ export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
   }
 
   if (rawCode === 'auth/unauthorized-domain') {
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
     return {
       code: rawCode,
-      message:
-        'This web address is not approved for Google sign-in yet. Open the shared portal link provided by your class admin.',
+      message: `This web address (${currentHost}) is not approved for Google sign-in yet. Open the published class portal link, or ask the admin to add this domain under Firebase Authentication → Authorized domains.`,
       suggestRedirect: false,
       suggestExternalBrowser: true,
     };
@@ -168,7 +214,7 @@ export function formatFriendlyAuthError(err: unknown): FriendlyAuthError {
     message:
       rawMessage ||
       'Google sign-in could not start. Try opening this link directly in Safari or Chrome.',
-    suggestRedirect: true,
+    suggestRedirect: allowRedirect,
     suggestExternalBrowser: true,
   };
 }

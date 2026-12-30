@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -30,6 +31,7 @@ import {
   requestGmailSendToken,
   sendPersonalizedGmail,
 } from '../../lib/gmailReminderService';
+import { isTemporaryPreviewUrl } from '../../lib/browserCompat';
 import { SemesterCode } from '../../types/domain';
 import { LUXURY_SPRING, SlidingTabs } from '../MotionPrimitives';
 
@@ -37,12 +39,20 @@ type PendingFilter = 'all' | 'linked' | 'never_signed_in';
 
 const REMINDER_APP_URL_STORAGE_KEY = 'reminder_app_url';
 
+function getCurrentLiveOrigin(): string {
+  if (typeof window === 'undefined') return '';
+  const origin = window.location.origin;
+  return origin && !isTemporaryPreviewUrl(origin) ? origin : '';
+}
+
 function readStoredAppUrl(): string {
+  const liveOrigin = getCurrentLiveOrigin();
   try {
     const saved = window.localStorage.getItem(REMINDER_APP_URL_STORAGE_KEY);
-    return saved && saved.trim() ? saved.trim() : DEFAULT_REMINDER_APP_URL;
+    if (saved && saved.trim()) return saved.trim();
+    return liveOrigin || DEFAULT_REMINDER_APP_URL;
   } catch {
-    return DEFAULT_REMINDER_APP_URL;
+    return liveOrigin || DEFAULT_REMINDER_APP_URL;
   }
 }
 
@@ -153,6 +163,8 @@ export function AdminPendingTab({
 
   const usesAppLink = templateDraft.includes('{{appLink}}');
   const appLinkValid = !usesAppLink || isValidHttpUrl(appLink);
+  const appLinkIsTemporaryPreview = usesAppLink && appLinkValid && isTemporaryPreviewUrl(appLink);
+  const liveCurrentOrigin = getCurrentLiveOrigin();
   const canSendEmail =
     Boolean(subjectDraft.trim()) && Boolean(templateDraft.trim()) && appLinkValid;
 
@@ -449,15 +461,26 @@ export function AdminPendingTab({
                   <Link2 className="h-3.5 w-3.5 text-[var(--color-accent)]" />
                   <span>Application link</span>
                 </label>
-                {appLink.trim() !== DEFAULT_REMINDER_APP_URL && (
-                  <button
-                    type="button"
-                    onClick={() => updateAppLink(DEFAULT_REMINDER_APP_URL)}
-                    className="text-[11px] font-mono text-[var(--color-accent)] hover:underline cursor-pointer"
-                  >
-                    Reset to default
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {liveCurrentOrigin && appLink.trim() !== liveCurrentOrigin && (
+                    <button
+                      type="button"
+                      onClick={() => updateAppLink(liveCurrentOrigin)}
+                      className="text-[11px] font-mono text-[var(--color-ok)] hover:underline cursor-pointer"
+                    >
+                      Use live link
+                    </button>
+                  )}
+                  {appLink.trim() !== (liveCurrentOrigin || DEFAULT_REMINDER_APP_URL) && (
+                    <button
+                      type="button"
+                      onClick={() => updateAppLink(liveCurrentOrigin || DEFAULT_REMINDER_APP_URL)}
+                      className="text-[11px] font-mono text-[var(--color-accent)] hover:underline cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
               <input
                 id="reminder-app-link-box"
@@ -466,12 +489,24 @@ export function AdminPendingTab({
                 value={appLink}
                 onChange={(e) => updateAppLink(e.target.value)}
                 className={`w-full min-h-[38px] rounded-xl border bg-[var(--color-canvas)] px-3 text-xs font-mono text-[var(--color-ink)] ${
-                  appLinkValid ? 'border-[var(--color-line-strong)]' : 'border-[var(--color-bad-border)]'
+                  !appLinkValid
+                    ? 'border-[var(--color-bad-border)]'
+                    : appLinkIsTemporaryPreview
+                      ? 'border-[var(--color-warn-border)]'
+                      : 'border-[var(--color-line-strong)]'
                 }`}
               />
               {!appLinkValid && (
                 <p className="text-[11px] text-[var(--color-bad)]">
                   Enter a valid link starting with https:// or http://.
+                </p>
+              )}
+              {appLinkIsTemporaryPreview && (
+                <p className="text-[11px] text-[var(--color-warn)] inline-flex items-start gap-1.5 leading-relaxed">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    This is a temporary preview address — students may see a 404 error when it sleeps or refreshes. Publish the app and paste your permanent live URL here before emailing everyone.
+                  </span>
                 </p>
               )}
             </div>

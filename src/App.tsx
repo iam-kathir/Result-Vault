@@ -38,7 +38,7 @@ import {
 } from './components/MotionPrimitives';
 import { StudentPortal } from './components/StudentPortal';
 import { WinterMagicCanvas } from './components/WinterMagicCanvas';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, FIREBASE_AUTH_DOMAIN, googleProvider } from './lib/firebase';
 import {
   fetchConfigs,
   fetchStudentLatestSnapshot,
@@ -50,6 +50,7 @@ import { clearSheetsAccessToken } from './lib/googleSheetsSync';
 import { clearGmailAccessToken } from './lib/gmailReminderService';
 import { copyTextToClipboard } from './lib/adminAnalytics';
 import {
+  canUseFirebaseRedirectAuth,
   detectBrowserEnvironment,
   formatFriendlyAuthError,
   FriendlyAuthError,
@@ -73,6 +74,7 @@ function PortalShell() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorMeta, setAuthErrorMeta] = useState<FriendlyAuthError | null>(null);
   const browserEnv = useMemo(() => detectBrowserEnvironment(), []);
+  const canRedirectAuth = useMemo(() => canUseFirebaseRedirectAuth(FIREBASE_AUTH_DOMAIN), []);
   const [inAppBannerDismissed, setInAppBannerDismissed] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
@@ -175,16 +177,19 @@ function PortalShell() {
       setFirebaseUser(u);
       setAuthReady(true);
     });
-    // Complete redirect-based sign-in used as fallback on iPhone/iPad & locked-down browsers
-    getRedirectResult(auth).catch((err) => {
-      const friendly = formatFriendlyAuthError(err);
-      if (friendly.code !== 'auth/no-auth-event') {
-        setAuthError(friendly.message);
-        setAuthErrorMeta(friendly);
-      }
-    });
+    // Complete redirect-based sign-in ONLY on matching Firebase Hosting origins
+    // (calling it on mismatched origins like Cloud Run preview URLs causes 404/storage errors).
+    if (canRedirectAuth) {
+      getRedirectResult(auth).catch((err) => {
+        const friendly = formatFriendlyAuthError(err, { allowRedirect: true });
+        if (friendly.code !== 'auth/no-auth-event') {
+          setAuthError(friendly.message);
+          setAuthErrorMeta(friendly);
+        }
+      });
+    }
     return unsub;
-  }, []);
+  }, [canRedirectAuth]);
 
   const loadAuthenticatedContext = useCallback(async (u: User) => {
     const requestId = ++authRequestIdRef.current;
@@ -242,7 +247,7 @@ function PortalShell() {
   }, [authReady, firebaseUser, loadAuthenticatedContext]);
 
   const handleCopyAppLink = async () => {
-    const url = typeof window !== 'undefined' ? window.location.href : '';
+    const url = typeof window !== 'undefined' ? `${window.location.origin}/` : '';
     if (!url) return;
     const ok = await copyTextToClipboard(url);
     if (ok) {
@@ -252,13 +257,25 @@ function PortalShell() {
   };
 
   const handleSignInRedirect = async () => {
+    if (!canRedirectAuth) {
+      setAuthError(
+        'Redirect sign-in is only supported on the published portal domain. Allow pop-ups for this site or open this link directly in Safari/Chrome and tap Continue with Google.'
+      );
+      setAuthErrorMeta({
+        code: 'auth/redirect-unsupported-origin',
+        message: 'Redirect sign-in is disabled on non-Firebase origins to avoid 404 errors.',
+        suggestRedirect: false,
+        suggestExternalBrowser: true,
+      });
+      return;
+    }
     setSigningIn(true);
     setAuthError(null);
     setAuthErrorMeta(null);
     try {
       await signInWithRedirect(auth, googleProvider);
     } catch (err) {
-      const friendly = formatFriendlyAuthError(err);
+      const friendly = formatFriendlyAuthError(err, { allowRedirect: canRedirectAuth });
       setAuthError(friendly.message);
       setAuthErrorMeta(friendly);
       setSigningIn(false);
@@ -272,17 +289,19 @@ function PortalShell() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const friendly = formatFriendlyAuthError(err);
-      // Automatically fall back to redirect when pop-ups are blocked by iOS/Safari/content blockers
+      const friendly = formatFriendlyAuthError(err, { allowRedirect: canRedirectAuth });
+      // Automatically fall back to redirect ONLY on matching Firebase Hosting origins
+      // so Cloud Run/preview URLs never bounce students into a 404 /__/auth/handler page.
       if (
-        friendly.code === 'auth/popup-blocked' ||
-        friendly.code === 'auth/operation-not-supported-in-this-environment'
+        canRedirectAuth &&
+        (friendly.code === 'auth/popup-blocked' ||
+          friendly.code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirErr) {
-          const redirFriendly = formatFriendlyAuthError(redirErr);
+          const redirFriendly = formatFriendlyAuthError(redirErr, { allowRedirect: canRedirectAuth });
           setAuthError(redirFriendly.message);
           setAuthErrorMeta(redirFriendly);
           return;
@@ -526,7 +545,7 @@ function PortalShell() {
                   linkCopied={linkCopied}
                   signingIn={signingIn}
                   authError={authError}
-                  suggestRedirect={Boolean(authErrorMeta?.suggestRedirect)}
+                  suggestRedirect={Boolean(canRedirectAuth && authErrorMeta?.suggestRedirect)}
                   suggestExternalBrowser={Boolean(authErrorMeta?.suggestExternalBrowser || browserEnv.isInAppBrowser)}
                   inAppBrowserName={browserEnv.inAppName}
                   isAppleMobile={browserEnv.isAppleMobile}

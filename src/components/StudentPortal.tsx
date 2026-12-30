@@ -66,6 +66,7 @@ import {
 import studentBannerImg from '../assets/images/holiday_student_banner_1798112970321.jpg';
 import { GpaFeedbackCard } from './GpaFeedbackCard';
 import { MarksheetPreviewPane, PreviewQueueItem } from './MarksheetPreviewPane';
+import { SubmissionPreviewModal } from './SubmissionPreviewModal';
 import {
   AnimatedCheckmark,
   HolidayConfettiBurst,
@@ -249,6 +250,7 @@ export function StudentPortal({
   // Idempotent submission state — preserves exact UUID on retry!
   const [activeSubmissionId, setActiveSubmissionId] = useState<string>(() => generateUuid());
   const [submitState, setSubmitState] = useState<'idle' | 'submitting' | 'saved_morph' | 'pending_retry' | 'committed' | 'error'>('idle');
+  const [reviewModalOpen, setReviewModalOpen] = useState<boolean>(false);
   const [submitErrorMsg, setSubmitErrorMsg] = useState<string | null>(null);
   const [submitErrorCode, setSubmitErrorCode] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SubmissionCommitReceipt | null>(null);
@@ -288,6 +290,7 @@ export function StudentPortal({
       setValidationAttempted(false);
       setIsDirty(false);
       setActiveSubmissionId(generateUuid());
+      setReviewModalOpen(false);
       setSubmitState('idle');
       setSubmitErrorMsg(null);
       setSubmitErrorCode(null);
@@ -841,7 +844,7 @@ export function StudentPortal({
 
   const masterByCode = useMemo(() => new Map(subjectMaster.map((m) => [m.courseCode, m])), [subjectMaster]);
 
-  const handleSubmit = async () => {
+  const runPreSubmitValidation = (): boolean => {
     setValidationAttempted(true);
     if (editingClosed) {
       setSubmitState('error');
@@ -851,7 +854,7 @@ export function StudentPortal({
           ? 'The optional deadline for submissions has passed.'
           : 'Submissions are currently paused by the class admin.'
       );
-      return;
+      return false;
     }
     if (!validation.valid) {
       setSubmitState('error');
@@ -869,6 +872,21 @@ export function StudentPortal({
                 ? 'step-4'
                 : 'check-final-consent';
       document.getElementById(firstTargetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+    return true;
+  };
+
+  const handleOpenReview = () => {
+    if (!runPreSubmitValidation()) return;
+    setSubmitErrorMsg(null);
+    setSubmitErrorCode(null);
+    setReviewModalOpen(true);
+  };
+
+  const handleSubmit = async () => {
+    if (!runPreSubmitValidation()) {
+      setReviewModalOpen(false);
       return;
     }
 
@@ -901,6 +919,7 @@ export function StudentPortal({
         provisionalResultFlag: provisionalFlag,
       });
 
+      setReviewModalOpen(false);
       setReceipt(commitReceipt);
       setSubmitState('saved_morph');
       setIsDirty(false);
@@ -914,6 +933,7 @@ export function StudentPortal({
       setSubmitState('committed');
       requestAnimationFrame(() => receiptHeadingRef.current?.focus());
     } catch (err) {
+      setReviewModalOpen(false);
       if (err instanceof SubmissionError) {
         setSubmitErrorCode(err.code);
         setSubmitErrorMsg(err.message);
@@ -2432,7 +2452,7 @@ export function StudentPortal({
               <SpringButton
                 type="button"
                 disabled={editingClosed || submitState === 'submitting' || submitState === 'saved_morph'}
-                onClick={() => void handleSubmit()}
+                onClick={handleOpenReview}
                 className="btn-gold inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[46px] disabled:opacity-60"
               >
                 {submitState === 'submitting' && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -2445,8 +2465,8 @@ export function StudentPortal({
                       : editingClosed
                         ? 'Paused'
                         : activeSemesterSnapshot
-                          ? `Submit Sem ${selectedSemester} rev ${activeSemesterSnapshot.history.revisionNo + 1}`
-                          : `Submit Sem ${selectedSemester} result`}
+                          ? `Preview & submit rev ${activeSemesterSnapshot.history.revisionNo + 1}`
+                          : `Preview & submit Sem ${selectedSemester}`}
                 </span>
               </SpringButton>
             </div>
@@ -2475,7 +2495,7 @@ export function StudentPortal({
           <SpringButton
             type="button"
             disabled={editingClosed || submitState === 'submitting' || submitState === 'saved_morph'}
-            onClick={() => void handleSubmit()}
+            onClick={handleOpenReview}
             className="btn-gold inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer min-h-[46px] disabled:opacity-60"
           >
             {submitState === 'submitting' && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -2488,12 +2508,27 @@ export function StudentPortal({
                   : editingClosed
                     ? 'Paused'
                     : activeSemesterSnapshot
-                      ? `Submit rev ${activeSemesterSnapshot.history.revisionNo + 1}`
-                      : `Submit Sem ${selectedSemester}`}
+                      ? `Preview rev ${activeSemesterSnapshot.history.revisionNo + 1}`
+                      : 'Preview & submit'}
             </span>
           </SpringButton>
         </div>
       </motion.div>
+
+      <SubmissionPreviewModal
+        open={reviewModalOpen}
+        onClose={() => setReviewModalOpen(false)}
+        onConfirm={() => void handleSubmit()}
+        submitting={submitState === 'submitting'}
+        roster={roster}
+        semester={selectedSemester}
+        subjects={subjects}
+        gpaNormalized={gpaCheck.normalized}
+        cgpaNormalized={cgpaCheck.normalized}
+        extractedGpa={extractedMeta?.extractedGpa || ''}
+        previousSnapshot={activeSemesterSnapshot}
+        activeSourceLabel={selectedFileName}
+      />
     </div>
   );
 }
