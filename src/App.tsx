@@ -23,6 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { ConnectionBanner } from './components/ConnectionBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 const AdminConsole = lazy(() =>
   import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole }))
@@ -38,7 +39,7 @@ import {
 } from './components/MotionPrimitives';
 import { StudentPortal } from './components/StudentPortal';
 import { WinterMagicCanvas } from './components/WinterMagicCanvas';
-import { auth, FIREBASE_AUTH_DOMAIN, googleProvider } from './lib/firebase';
+import { auth, FIREBASE_AUTH_DOMAIN, getFirestoreErrorMessage, googleProvider } from './lib/firebase';
 import {
   fetchConfigs,
   fetchStudentLatestSnapshot,
@@ -223,7 +224,7 @@ function PortalShell() {
       }
     } catch (err) {
       if (requestId !== authRequestIdRef.current) return;
-      setAuthError(err instanceof Error ? err.message : 'Could not verify your account against the roster.');
+      setAuthError(getFirestoreErrorMessage(err, 'Could not verify your account against the roster.'));
     } finally {
       if (requestId === authRequestIdRef.current) {
         setResolving(false);
@@ -463,6 +464,9 @@ function PortalShell() {
         <div className="relative z-20 pointer-events-none -mb-3">
           <FairyBulbGarland enabled={effectsEnabled} />
         </div>
+
+        {/* Live Cloud Connection & Offline Recovery Banner */}
+        <ConnectionBanner />
 
         {/* Friendly notice for embedded in-app browsers (Gmail / WhatsApp / Instagram on iPhone) */}
         {browserEnv.isInAppBrowser && !inAppBannerDismissed && !firebaseUser && (

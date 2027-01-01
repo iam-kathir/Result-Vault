@@ -471,10 +471,10 @@ export function AdminPendingTab({
                       Use live link
                     </button>
                   )}
-                  {appLink.trim() !== (liveCurrentOrigin || DEFAULT_REMINDER_APP_URL) && (
+                  {liveCurrentOrigin && appLink.trim() && appLink.trim() !== liveCurrentOrigin && (
                     <button
                       type="button"
-                      onClick={() => updateAppLink(liveCurrentOrigin || DEFAULT_REMINDER_APP_URL)}
+                      onClick={() => updateAppLink(liveCurrentOrigin)}
                       className="text-[11px] font-mono text-[var(--color-accent)] hover:underline cursor-pointer"
                     >
                       Reset

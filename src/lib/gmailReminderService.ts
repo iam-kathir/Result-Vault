@@ -1,5 +1,6 @@
 import { GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
 import { auth } from './firebase';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
@@ -135,7 +136,11 @@ export async function sendPersonalizedGmail(params: {
     throw new Error(`Invalid recipient email: ${params.to}`);
   }
 
-  const boundary = `rv_boundary_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const boundary = `rv_boundary_${randomPart}`;
   const plainPart = params.body.replace(/\r?\n/g, '\r\n');
   const htmlPart = buildHtmlEmailBody(params.body);
 
@@ -160,20 +165,28 @@ export async function sendPersonalizedGmail(params: {
     `--${boundary}--`,
   ].join('\r\n');
 
-  const res = await fetch(GMAIL_SEND_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${params.accessToken}`,
-      'Content-Type': 'application/json',
+  const res = await fetchWithTimeout(
+    GMAIL_SEND_ENDPOINT,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        raw: encodeBase64UrlUtf8(mime),
+      }),
     },
-    body: JSON.stringify({
-      raw: encodeBase64UrlUtf8(mime),
-    }),
-  });
+    { serviceLabel: 'Gmail' }
+  );
 
   if (res.status === 401 || res.status === 403) {
     clearGmailAccessToken();
     throw new Error('Gmail authorization expired or missing. Please reconnect Gmail and try again.');
+  }
+
+  if (res.status === 429) {
+    throw new Error('Gmail sending rate limit reached. Wait a moment and retry remaining emails.');
   }
 
   if (!res.ok) {

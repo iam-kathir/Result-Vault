@@ -349,8 +349,7 @@ export function computePendingStudents(
   return pending.sort((a, b) => a.registerNumberText.localeCompare(b.registerNumberText));
 }
 
-export const DEFAULT_REMINDER_APP_URL =
-  'https://ais-pre-oj6qzasjgaokmskg6s6nyn-703134015586.asia-southeast1.run.app';
+export const DEFAULT_REMINDER_APP_URL = '';
 
 export type ReminderTemplateId = 'gentle' | 'linked' | 'final';
 

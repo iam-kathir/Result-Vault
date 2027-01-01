@@ -4,8 +4,8 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
 import { AlertCircle, ArrowRight, Check, CheckCircle2, Copy, FileSearch, Lock, Sparkles } from 'lucide-react';
 import { prefersReducedMotionSafe } from '../lib/browserCompat';
-import heroSceneImg from '../assets/images/holiday_hero_scene_1798112968931.jpg';
-import studentBannerImg from '../assets/images/holiday_student_banner_1798112970321.jpg';
+import heroSceneImg from '../assets/images/holiday_hero_scene_1798719556336.jpg';
+import studentBannerImg from '../assets/images/holiday_student_banner_1798719555260.jpg';
 import { SemesterCode } from '../types/domain';
 import {
   HeartSparkBar,

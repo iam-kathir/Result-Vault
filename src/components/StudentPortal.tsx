@@ -43,6 +43,7 @@ import {
   SubmissionError,
   submitStudentResultAtomically,
 } from '../lib/firestoreService';
+import { getFirestoreErrorMessage } from '../lib/firebase';
 import {
   evaluateGpaFeedback,
   evaluateLaunchGates,
@@ -63,7 +64,7 @@ import {
   SemesterCode,
   SubjectMasterRecord,
 } from '../types/domain';
-import studentBannerImg from '../assets/images/holiday_student_banner_1798112970321.jpg';
+import studentBannerImg from '../assets/images/holiday_student_banner_1798719555260.jpg';
 import { GpaFeedbackCard } from './GpaFeedbackCard';
 import { MarksheetPreviewPane, PreviewQueueItem } from './MarksheetPreviewPane';
 import { SubmissionPreviewModal } from './SubmissionPreviewModal';
@@ -946,7 +947,8 @@ export function StudentPortal({
       } else {
         setSubmitState('pending_retry');
         setSubmitErrorCode('NETWORK_PENDING');
-        setSubmitErrorMsg('Submission could not be confirmed yet. Retry safely using the same Submission ID.');
+        const reason = getFirestoreErrorMessage(err, 'Submission could not be confirmed yet.');
+        setSubmitErrorMsg(`${reason} Retry safely using the same Submission ID.`);
       }
     }
   };

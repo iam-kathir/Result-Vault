@@ -1,5 +1,6 @@
 import { GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
 import { auth } from './firebase';
+import { fetchWithTimeout } from './fetchWithTimeout';
 import {
   buildAllRevisionsTable,
   buildFinalResultsTable,
@@ -200,6 +201,9 @@ async function parseSheetsError(res: Response): Promise<string> {
     if (res.status === 404) {
       return 'Spreadsheet not found. Verify the Spreadsheet ID or URL and ensure your account can access it.';
     }
+    if (res.status === 429) {
+      return 'Google Sheets rate limit reached. Wait a moment and try syncing again.';
+    }
     return `Google Sheets API error: ${msg}`;
   } catch {
     return `Google Sheets request failed (HTTP ${res.status}).`;
@@ -235,9 +239,13 @@ export async function fetchSpreadsheetMetadata(
     throw new Error('Enter a valid Google Spreadsheet ID or full Google Sheets URL.');
   }
   const url = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(title,gridProperties.rowCount)`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const res = await fetchWithTimeout(
+    url,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    { serviceLabel: 'Google Sheets' }
+  );
   if (!res.ok) {
     throw new Error(await parseSheetsError(res));
   }
@@ -286,43 +294,51 @@ export async function syncDatasetToExistingSpreadsheet(params: {
   // Create any missing target tabs without deleting unrelated user tabs
   const missingTabs = tabs.filter((t) => !meta.existingTabs.includes(t.title));
   if (missingTabs.length > 0) {
-    const createRes = await fetch(`${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        requests: missingTabs.map((t) => ({
-          addSheet: {
-            properties: {
-              title: t.title,
-              gridProperties: { frozenRowCount: 1 },
+    const createRes = await fetchWithTimeout(
+      `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requests: missingTabs.map((t) => ({
+            addSheet: {
+              properties: {
+                title: t.title,
+                gridProperties: { frozenRowCount: 1 },
+              },
             },
-          },
-        })),
-      }),
-    });
+          })),
+        }),
+      },
+      { serviceLabel: 'Google Sheets' }
+    );
     if (!createRes.ok) {
       throw new Error(await parseSheetsError(createRes));
     }
   }
 
   // Write fresh values FIRST using RAW so a failed write never leaves existing tabs wiped blank
-  const valueRes = await fetch(`${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+  const valueRes = await fetchWithTimeout(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: tabs.map((t) => ({
+          range: `'${t.title}'!A1`,
+          values: toRawStringMatrix(t.headers, t.rows),
+        })),
+      }),
     },
-    body: JSON.stringify({
-      valueInputOption: 'RAW',
-      data: tabs.map((t) => ({
-        range: `'${t.title}'!A1`,
-        values: toRawStringMatrix(t.headers, t.rows),
-      })),
-    }),
-  });
+    { serviceLabel: 'Google Sheets', timeoutMs: 25000 }
+  );
   if (!valueRes.ok) {
     throw new Error(await parseSheetsError(valueRes));
   }
@@ -337,16 +353,20 @@ export async function syncDatasetToExistingSpreadsheet(params: {
     }
   }
   if (trailingClearRanges.length > 0) {
-    const clearRes = await fetch(`${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchClear`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+    const clearRes = await fetchWithTimeout(
+      `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ranges: trailingClearRanges,
+        }),
       },
-      body: JSON.stringify({
-        ranges: trailingClearRanges,
-      }),
-    });
+      { serviceLabel: 'Google Sheets' }
+    );
     if (!clearRes.ok) {
       throw new Error(await parseSheetsError(clearRes));
     }
@@ -374,23 +394,27 @@ export async function createAndSyncNewSpreadsheet(params: {
   const token = await requestSheetsAccessToken(false);
   const tabs = buildSheetsTabPayloads(params.dataset, includeSynthetic);
 
-  const createRes = await fetch(SHEETS_API_BASE, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+  const createRes = await fetchWithTimeout(
+    SHEETS_API_BASE,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        properties: { title: params.title.trim() || 'Academic Provisional Results' },
+        sheets: tabs.map((t, index) => ({
+          properties: {
+            title: t.title,
+            index,
+            gridProperties: { frozenRowCount: 1 },
+          },
+        })),
+      }),
     },
-    body: JSON.stringify({
-      properties: { title: params.title.trim() || 'Academic Provisional Results' },
-      sheets: tabs.map((t, index) => ({
-        properties: {
-          title: t.title,
-          index,
-          gridProperties: { frozenRowCount: 1 },
-        },
-      })),
-    }),
-  });
+    { serviceLabel: 'Google Sheets' }
+  );
   if (!createRes.ok) {
     throw new Error(await parseSheetsError(createRes));
   }
@@ -401,7 +425,7 @@ export async function createAndSyncNewSpreadsheet(params: {
     properties?: { title?: string };
   };
 
-  const valueRes = await fetch(
+  const valueRes = await fetchWithTimeout(
     `${SHEETS_API_BASE}/${encodeURIComponent(created.spreadsheetId)}/values:batchUpdate`,
     {
       method: 'POST',
@@ -416,7 +440,8 @@ export async function createAndSyncNewSpreadsheet(params: {
           values: toRawStringMatrix(t.headers, t.rows),
         })),
       }),
-    }
+    },
+    { serviceLabel: 'Google Sheets', timeoutMs: 25000 }
   );
   if (!valueRes.ok) {
     throw new Error(await parseSheetsError(valueRes));

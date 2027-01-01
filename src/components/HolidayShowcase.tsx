@@ -19,7 +19,7 @@ import {
   runTransaction,
   serverTimestamp,
 } from 'firebase/firestore';
-import giftStillLifeImg from '../assets/images/holiday_gift_stilllife_1798112968152.jpg';
+import giftStillLifeImg from '../assets/images/holiday_gift_stilllife_1798719556380.jpg';
 import { db, OperationType } from '../lib/firebase';
 import { LUXURY_EASE, LUXURY_SPRING, TACTILE_SPRING } from './MotionPrimitives';
 import { playSoftHolidayChime } from './WinterMagicCanvas';

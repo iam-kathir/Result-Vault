@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { User } from 'firebase/auth';
-import { deleteDoc, doc } from 'firebase/firestore';
 import {
   Activity,
   AlertTriangle,
@@ -48,7 +47,7 @@ import {
   RESULT_STATUS_LABELS,
   SEMESTER_OPTIONS,
 } from '../data/specConstants';
-import { db } from '../lib/firebase';
+import { getFirestoreErrorMessage } from '../lib/firebase';
 import {
   EXCLUDED_ROLL_NUMBER,
   EXCLUDED_SERIAL_NO,
@@ -69,6 +68,7 @@ import {
   cleanupSyntheticSampleCohort,
   createAdminCorrectionRevision,
   deleteRosterEntry,
+  deleteRosterUidLock,
   deleteSubjectMasterEntry,
   fetchAdminDashboardData,
   importOfficialBatch2025Roster,
@@ -878,18 +878,29 @@ export function AdminConsole({ user, role, onConfigUpdated }: Props) {
     setBusyAction(`delete_roster:${target.registerNumberText}`);
     try {
       await deleteRosterEntry(target.registerNumberText);
+      let lockWarning: string | null = null;
       if (target.googleSub) {
         try {
-          await deleteDoc(doc(db, 'roster_uid_locks', target.googleSub));
+          await deleteRosterUidLock(target.googleSub);
         } catch (lockErr) {
-          console.warn('Could not remove UID lock doc for deleted roster row:', lockErr);
+          lockWarning = getFirestoreErrorMessage(
+            lockErr,
+            'Could not clear the old Google sign-in lock.'
+          );
         }
       }
       setRosterToDelete(null);
-      notify('ok', `Removed ${target.registerNumberText} from roster.`);
+      if (lockWarning) {
+        notify(
+          'err',
+          `Removed ${target.registerNumberText}, but the Google UID lock could not be cleared: ${lockWarning}`
+        );
+      } else {
+        notify('ok', `Removed ${target.registerNumberText} from roster.`);
+      }
       await loadData();
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : `Failed to remove ${target.registerNumberText} from roster.`);
+      notify('err', getFirestoreErrorMessage(err, `Failed to remove ${target.registerNumberText} from roster.`));
     } finally {
       setBusyAction(null);
     }

@@ -57,7 +57,14 @@ import {
   UnmatchedCourseRecord,
   UnmatchedDisposition,
 } from '../types/domain';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  getFirestoreErrorMessage,
+  handleFirestoreError,
+  isTransientFirestoreError,
+  OperationType,
+} from './firebase';
 import {
   computeCanonicalPayloadSha256,
   emailMatchesRegisterExact,
@@ -108,6 +115,64 @@ async function fetchAllDocsPaginated(
   return all;
 }
 
+class AdminRevisionError extends Error {}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withTransientRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !isTransientFirestoreError(err)) {
+        throw err;
+      }
+      await sleep(250 * Math.pow(2, attempt - 1));
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Commits 2-doc staging batches sequentially with transient retry backoff to stay
+ * safely below Firestore's per-batch rule lookup limit and avoid write contention
+ * against the parent submission_history document on flaky mobile networks.
+ */
+async function commitStagedWritesSequentially(
+  items: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>,
+  batchSize = 2
+): Promise<void> {
+  for (let i = 0; i < items.length; i += batchSize) {
+    const slice = items.slice(i, i + batchSize);
+    await withTransientRetry(async () => {
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        batch.set(item.ref, item.data);
+      }
+      await batch.commit();
+    });
+  }
+}
+
+async function checkDocsExistChunked(
+  items: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>,
+  chunkSize = 4
+) {
+  const results = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const slice = items.slice(i, i + chunkSize);
+    const chunkSnaps = await Promise.all(
+      slice.map((item) => withTransientRetry(() => getDoc(item.ref)))
+    );
+    results.push(...chunkSnaps);
+  }
+  return results;
+}
+
 export interface ResolvedAccess {
   user: User;
   adminRole: AdminRole | null;
@@ -138,8 +203,10 @@ export async function resolveUserAccess(user: User): Promise<ResolvedAccess> {
           adminRole = d.role as AdminRole;
         }
       }
-    } catch {
-      // Non-admin user simply gets null role
+    } catch (err) {
+      if (isTransientFirestoreError(err)) {
+        console.warn('Transient error checking admin allowlist:', err);
+      }
     }
   }
 
@@ -337,7 +404,7 @@ export async function resolveUserAccess(user: User): Promise<ResolvedAccess> {
       }
     }
   } catch (err) {
-    eligibilityMessage = err instanceof Error ? err.message : 'Unable to verify your roster record.';
+    eligibilityMessage = getFirestoreErrorMessage(err, 'Unable to verify your roster record.');
   }
 
   if (roster) {
@@ -936,7 +1003,7 @@ export async function submitStudentResultAtomically(
     let docsToStage = stagedWrites;
     let alreadyReadySet: Set<string> | null = null;
     if (alreadyStaged) {
-      const checks = await Promise.all(stagedWrites.map((item) => getDoc(item.ref)));
+      const checks = await checkDocsExistChunked(stagedWrites, 4);
       docsToStage = stagedWrites.filter((_, idx) => !checks[idx].exists());
       alreadyReadySet = new Set(
         stagedWrites
@@ -947,16 +1014,7 @@ export async function submitStudentResultAtomically(
 
     if (docsToStage.length > 0) {
       currentStep = `stage_batches(${docsToStage.length})`;
-      const BATCH_SIZE = 2;
-      const chunkedBatches: Promise<void>[] = [];
-      for (let i = 0; i < docsToStage.length; i += BATCH_SIZE) {
-        const batch = writeBatch(db);
-        for (const item of docsToStage.slice(i, i + BATCH_SIZE)) {
-          batch.set(item.ref, item.data);
-        }
-        chunkedBatches.push(batch.commit());
-      }
-      await Promise.all(chunkedBatches);
+      await commitStagedWritesSequentially(docsToStage, 2);
     }
 
     // 4. Atomic final commit transaction: writes revision slot + marks history COMMITTED + promotes STAGED -> READY (0 rule lookups for updates)
@@ -1093,9 +1151,13 @@ export async function submitStudentResultAtomically(
         `Permission denied at [${currentStep}]: ${msg}`
       );
     }
+    const detailedReason = getFirestoreErrorMessage(
+      err,
+      'Submission could not be confirmed yet.'
+    );
     throw new SubmissionError(
       'NETWORK_PENDING',
-      'Submission could not be confirmed yet. Keep this tab open and retry safely using the same Submission ID.'
+      `${detailedReason} Keep this tab open and retry safely using the same Submission ID.`
     );
   }
 }
@@ -1135,15 +1197,21 @@ export async function seedSyntheticSampleCohort(adminUid: string): Promise<void>
   const batch = writeBatch(db);
   const sem: SemesterCode = 'III';
 
-  const configSnap = await getDocs(query(collection(db, 'config'), limit(1)));
-  if (configSnap.empty) {
-    await bootstrapCoreConfigAndSubjects(adminUid);
-  }
+  let configSnap;
+  let existingSnaps;
+  try {
+    configSnap = await getDocs(query(collection(db, 'config'), limit(1)));
+    if (configSnap.empty) {
+      await bootstrapCoreConfigAndSubjects(adminUid);
+    }
 
-  // Guard against overwriting any existing non-synthetic or linked roster row
-  const existingSnaps = await Promise.all(
-    SYNTHETIC_SAMPLE_ROSTER.map((s) => getDoc(doc(db, 'roster', s.registerNumberText)))
-  );
+    // Guard against overwriting any existing non-synthetic or linked roster row
+    existingSnaps = await Promise.all(
+      SYNTHETIC_SAMPLE_ROSTER.map((s) => getDoc(doc(db, 'roster', s.registerNumberText)))
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'synthetic_seed_preflight');
+  }
   let rosterWrites = 0;
   for (let i = 0; i < SYNTHETIC_SAMPLE_ROSTER.length; i++) {
     const s = SYNTHETIC_SAMPLE_ROSTER[i];
@@ -1329,7 +1397,11 @@ export async function seedSyntheticSampleCohort(adminUid: string): Promise<void>
       });
     }
 
-    await b.commit();
+    try {
+      await withTransientRetry(() => b.commit());
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `synthetic_sample/${s.subId}`);
+    }
   }
 }
 
@@ -1351,56 +1423,60 @@ export async function cleanupSyntheticSampleCohort(): Promise<number> {
   const BATCH_LIMIT = 500;
   let deletedCount = 0;
 
-  for (const colName of targetCols) {
-    while (true) {
-      const q = query(collection(db, colName), where('isSyntheticSample', '==', true), limit(BATCH_LIMIT));
-      const snap = await getDocs(q);
-      if (snap.empty) break;
-
-      const batch = writeBatch(db);
-      for (const d of snap.docs) {
-        batch.delete(d.ref);
-        deletedCount++;
-      }
-      await batch.commit();
-      if (snap.docs.length < BATCH_LIMIT) break;
-    }
-  }
-
-  // Delete synthetic revision slots under synthetic roster rows, then the roster rows themselves
-  while (true) {
-    const synthRosterSnap = await getDocs(
-      query(collection(db, 'roster'), where('isSyntheticSample', '==', true), limit(100))
-    );
-    if (synthRosterSnap.empty) break;
-
-    for (const rDoc of synthRosterSnap.docs) {
+  try {
+    for (const colName of targetCols) {
       while (true) {
-        const slotSnap = await getDocs(
-          query(collection(db, 'roster', rDoc.id, 'revision_slots'), where('isSyntheticSample', '==', true), limit(BATCH_LIMIT))
-        );
-        if (slotSnap.empty) break;
+        const q = query(collection(db, colName), where('isSyntheticSample', '==', true), limit(BATCH_LIMIT));
+        const snap = await getDocs(q);
+        if (snap.empty) break;
 
-        const slotBatch = writeBatch(db);
-        for (const s of slotSnap.docs) {
-          slotBatch.delete(s.ref);
+        const batch = writeBatch(db);
+        for (const d of snap.docs) {
+          batch.delete(d.ref);
           deletedCount++;
         }
-        await slotBatch.commit();
-        if (slotSnap.docs.length < BATCH_LIMIT) break;
+        await withTransientRetry(() => batch.commit());
+        if (snap.docs.length < BATCH_LIMIT) break;
       }
     }
 
-    const rosterBatch = writeBatch(db);
-    for (const rDoc of synthRosterSnap.docs) {
-      rosterBatch.delete(rDoc.ref);
-      deletedCount++;
-    }
-    await rosterBatch.commit();
-    if (synthRosterSnap.docs.length < 100) break;
-  }
+    // Delete synthetic revision slots under synthetic roster rows, then the roster rows themselves
+    while (true) {
+      const synthRosterSnap = await getDocs(
+        query(collection(db, 'roster'), where('isSyntheticSample', '==', true), limit(100))
+      );
+      if (synthRosterSnap.empty) break;
 
-  return deletedCount;
+      for (const rDoc of synthRosterSnap.docs) {
+        while (true) {
+          const slotSnap = await getDocs(
+            query(collection(db, 'roster', rDoc.id, 'revision_slots'), where('isSyntheticSample', '==', true), limit(BATCH_LIMIT))
+          );
+          if (slotSnap.empty) break;
+
+          const slotBatch = writeBatch(db);
+          for (const s of slotSnap.docs) {
+            slotBatch.delete(s.ref);
+            deletedCount++;
+          }
+          await withTransientRetry(() => slotBatch.commit());
+          if (slotSnap.docs.length < BATCH_LIMIT) break;
+        }
+      }
+
+      const rosterBatch = writeBatch(db);
+      for (const rDoc of synthRosterSnap.docs) {
+        rosterBatch.delete(rDoc.ref);
+        deletedCount++;
+      }
+      await withTransientRetry(() => rosterBatch.commit());
+      if (synthRosterSnap.docs.length < 100) break;
+    }
+
+    return deletedCount;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'synthetic_sample_cleanup');
+  }
 }
 
 export interface AdminDashboardBundle {
@@ -1666,8 +1742,8 @@ export async function upsertRosterEntry(
   }
 
   const ref = doc(db, 'roster', regNo);
-  const existing = await getDoc(ref);
   try {
+    const existing = await getDoc(ref);
     if (existing.exists()) {
       // Preserve existing googleSub, identityStatus, and linkedAtUtc!
       await updateDoc(ref, {
@@ -1706,6 +1782,16 @@ export async function deleteRosterEntry(registerNumberText: string): Promise<voi
   }
 }
 
+export async function deleteRosterUidLock(googleSub: string): Promise<void> {
+  const cleanUid = googleSub.trim();
+  if (!cleanUid) return;
+  try {
+    await deleteDoc(doc(db, 'roster_uid_locks', cleanUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `roster_uid_locks/${cleanUid}`);
+  }
+}
+
 export interface BulkImportSummary {
   created: number;
   updated: number;
@@ -1724,7 +1810,12 @@ export async function bulkImportRosterCsv(csvText: string, adminUid: string): Pr
   }
 
   // Load existing roster so re-imports preserve googleSub links atomically
-  const existingDocs = await fetchAllDocsPaginated('roster', 250);
+  let existingDocs: QueryDocumentSnapshot[];
+  try {
+    existingDocs = await fetchAllDocsPaginated('roster', 250);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'roster');
+  }
   const existingMap = new Map(existingDocs.map((d) => [d.id, mapRosterDoc(d.data())]));
 
   let created = 0;
@@ -1827,7 +1918,12 @@ export interface OfficialBatchImportSummary {
  * altering synthetic submission histories or production launch gates.
  */
 export async function importOfficialBatch2025Roster(adminUid: string): Promise<OfficialBatchImportSummary> {
-  const existingDocs = await fetchAllDocsPaginated('roster', 250);
+  let existingDocs: QueryDocumentSnapshot[];
+  try {
+    existingDocs = await fetchAllDocsPaginated('roster', 250);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'roster');
+  }
   const existingMap = new Map(existingDocs.map((d) => [d.id, mapRosterDoc(d.data())]));
 
   const batch = writeBatch(db);
@@ -1904,10 +2000,16 @@ export interface OpenEverythingSummary {
  * while preserving existing Google account links.
  */
 export async function openEverythingForCollection(adminUid: string): Promise<OpenEverythingSummary> {
-  const [configSnap, subjectSnap] = await Promise.all([
-    getDocs(collection(db, 'config')),
-    getDocs(collection(db, 'subject_master')),
-  ]);
+  let configSnap;
+  let subjectSnap;
+  try {
+    [configSnap, subjectSnap] = await Promise.all([
+      getDocs(query(collection(db, 'config'), limit(50))),
+      getDocs(query(collection(db, 'subject_master'), limit(200))),
+    ]);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'open_everything_preflight');
+  }
 
   const existingConfig = new Map<string, DocumentData>();
   configSnap.docs.forEach((d) => existingConfig.set(d.id, d.data()));
@@ -2123,17 +2225,21 @@ export async function upsertAdminAllowlistEntry(
 }
 
 export async function updateUnmatchedDisposition(
-  submissionId: string,
+  _submissionId: string,
   unmatchedIndexDocId: string,
   disposition: UnmatchedDisposition
 ): Promise<void> {
+  const cleanDocId = unmatchedIndexDocId.trim();
+  if (!cleanDocId) {
+    throw new Error('Missing unmatched course document ID. Refresh the admin console and try again.');
+  }
   try {
-    await updateDoc(doc(db, 'unmatched_courses', unmatchedIndexDocId || submissionId), {
+    await updateDoc(doc(db, 'unmatched_courses', cleanDocId), {
       disposition,
       writeState: 'READY',
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `unmatched_courses/${unmatchedIndexDocId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `unmatched_courses/${cleanDocId}`);
   }
 }
 
@@ -2217,7 +2323,7 @@ export async function createAdminCorrectionRevision(params: {
     // Pre-flight concurrency check before staging child documents
     const preSlotSnap = await getDoc(slotRef);
     if (preSlotSnap.exists()) {
-      throw new Error('Another revision was committed concurrently. Refresh and try again.');
+      throw new AdminRevisionError('Another revision was committed concurrently. Refresh and try again.');
     }
 
     // 2-phase staging keeps Firestore rules safely under the 20-lookup limit for non-bootstrap admins.
@@ -2278,21 +2384,12 @@ export async function createAdminCorrectionRevision(params: {
       })),
     ];
 
-    const BATCH_SIZE = 2;
-    const chunkedBatches: Promise<void>[] = [];
-    for (let i = 0; i < stagedWrites.length; i += BATCH_SIZE) {
-      const batch = writeBatch(db);
-      for (const item of stagedWrites.slice(i, i + BATCH_SIZE)) {
-        batch.set(item.ref, item.data);
-      }
-      chunkedBatches.push(batch.commit());
-    }
-    await Promise.all(chunkedBatches);
+    await commitStagedWritesSequentially(stagedWrites, 2);
 
     await runTransaction(db, async (tx) => {
       const slotSnap = await tx.get(slotRef);
       if (slotSnap.exists()) {
-        throw new Error('Another revision was committed concurrently. Refresh and try again.');
+        throw new AdminRevisionError('Another revision was committed concurrently. Refresh and try again.');
       }
 
       tx.set(slotRef, {
@@ -2338,6 +2435,7 @@ export async function createAdminCorrectionRevision(params: {
       replayed: false,
     };
   } catch (err) {
+    if (err instanceof AdminRevisionError) throw err;
     handleFirestoreError(err, OperationType.WRITE, 'admin_corrections');
   }
 }
@@ -2450,7 +2548,7 @@ export async function createAdminMultiSubjectRevision(params: {
 
     const preSlotSnap = await getDoc(slotRef);
     if (preSlotSnap.exists()) {
-      throw new Error('Another revision was committed concurrently. Refresh and try again.');
+      throw new AdminRevisionError('Another revision was committed concurrently. Refresh and try again.');
     }
 
     await setDoc(historyRef, {
@@ -2509,21 +2607,12 @@ export async function createAdminMultiSubjectRevision(params: {
       })),
     ];
 
-    const BATCH_SIZE = 2;
-    const chunkedBatches: Promise<void>[] = [];
-    for (let i = 0; i < stagedWrites.length; i += BATCH_SIZE) {
-      const batch = writeBatch(db);
-      for (const item of stagedWrites.slice(i, i + BATCH_SIZE)) {
-        batch.set(item.ref, item.data);
-      }
-      chunkedBatches.push(batch.commit());
-    }
-    await Promise.all(chunkedBatches);
+    await commitStagedWritesSequentially(stagedWrites, 2);
 
     await runTransaction(db, async (tx) => {
       const slotSnap = await tx.get(slotRef);
       if (slotSnap.exists()) {
-        throw new Error('Another revision was committed concurrently. Refresh and try again.');
+        throw new AdminRevisionError('Another revision was committed concurrently. Refresh and try again.');
       }
 
       tx.set(slotRef, {
@@ -2569,6 +2658,7 @@ export async function createAdminMultiSubjectRevision(params: {
       replayed: false,
     };
   } catch (err) {
+    if (err instanceof AdminRevisionError) throw err;
     handleFirestoreError(err, OperationType.WRITE, 'admin_corrections');
   }
 }
